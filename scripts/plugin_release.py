@@ -372,12 +372,14 @@ def assemble(receipt, archives):
     return files
 
 
-def check_assets(assets, files, draft, complete=False):
+def check_assets(assets, files, draft, complete=False, require_immutable_release=True):
     require(set(assets) <= set(files), "Release contains unexpected assets")
     if complete:
         require(set(assets) == set(files), "Release asset set is incomplete")
     for name, asset in assets.items():
         if asset.get("state") == "starter" and draft and not complete:
+            require(require_immutable_release,
+                    f"Draft starter asset requires operator reconciliation: {name}")
             continue
         require(asset.get("state") == "uploaded" and asset.get("digest") == "sha256:" + sha256(files[name])
                 and asset.get("size") == len(files[name]), f"Completed release asset conflicts: {name}")
@@ -398,7 +400,7 @@ def get_build_archives(api, repository, artifact_id, run_id, declared):
 
 
 def verify(api, repository, ref, publish, source_commit, build_artifact_id, run_id, ci_artifact, workflow_ref, workflow_sha,
-           output):
+           output, require_immutable_release=True):
     root = repository_path(repository)
     commit, tag = resolve(api, repository, ref, publish)
     require(commit == source_commit, "Release ref moved after source resolution")
@@ -411,16 +413,17 @@ def verify(api, repository, ref, publish, source_commit, build_artifact_id, run_
     if release:
         if release["draft"]:
             require(release["target_commitish"] == commit, "Draft release target differs from the verified commit")
-        else:
+        elif require_immutable_release:
             check_immutable_release(release)
     assets = release_assets(api, root, release) if release else {}
+    mutable_public = bool(release and not release["draft"] and not require_immutable_release)
     receipt = None
-    if RECEIPT in assets and assets[RECEIPT].get("state") == "uploaded":
+    if require_immutable_release and RECEIPT in assets and assets[RECEIPT].get("state") == "uploaded":
         receipt = validate_receipt(read_asset(api, root, assets[RECEIPT]))
         require(all(receipt[key] == value for key, value in info.items())
                 and receipt["tag"] == tag and receipt["commit"] == commit,
                 "Frozen receipt differs from release source")
-    if release and not release["draft"]:
+    if release and not release["draft"] and not mutable_public:
         require(receipt is not None, "Published release lacks a complete receipt; it cannot be modified")
         expected = {item["name"] for item in receipt["archives"]} | {RECEIPT, SUMS}
         require(set(assets) == expected, "Published release asset set differs")
@@ -445,12 +448,20 @@ def verify(api, repository, ref, publish, source_commit, build_artifact_id, run_
                        workflow={"ref": workflow_ref, "sha": workflow_sha}, reproduction="rebuild")
     files = assemble(receipt, archives)
     if release:
-        check_assets(assets, files, release["draft"], complete=not release["draft"])
+        check_assets(assets, files, release["draft"], complete=not release["draft"],
+                     require_immutable_release=require_immutable_release)
+        if mutable_public:
+            require(all(read_asset(api, root, assets[name]) == data for name, data in files.items()),
+                    "Published release bytes differ from trusted verification")
+            observed = api.get(f"{root}/releases/{release['id']}")
+            require(observed.get("draft") is False and observed.get("tag_name") == tag,
+                    "Public release changed during verification")
+            check_assets(release_assets(api, root, observed), files, False, complete=True)
     require(not output.exists(), "Release output directory must not exist")
     output.mkdir(parents=True)
     for name, data in files.items():
         (output / name).write_bytes(data)
-    return {"commit": commit, "tag": tag or "", "asset_digests": json.dumps(
+    return {"commit": commit, "tag": tag or "", "public_repeat": str(mutable_public).lower(), "asset_digests": json.dumps(
         {name: sha256(data) for name, data in files.items()}, sort_keys=True, separators=(",", ":"))}
 
 
@@ -470,18 +481,19 @@ def load_bundle(directory, expected_digests):
     return receipt, files
 
 
-def publish_bundle(api, repository, directory, expected_digests):
+def publish_bundle(api, repository, directory, expected_digests, require_immutable_release=True):
     receipt, files = load_bundle(directory, expected_digests)
     root = repository_path(repository)
     require(receipt["tag"] is not None, "Cannot publish an untagged dry-run bundle")
     commit, tag = resolve(api, repository, receipt["tag"], True)
     require(commit == receipt["commit"], "Release tag moved after verification")
-    try:
-        immutable = api.get(f"{root}/immutable-releases")
-    except APIError as error:
-        raise ReleaseError(f"Cannot verify repository release immutability: {error}") from None
-    require(immutable.get("enabled") is True,
-            "Enable release immutability in the plugin repository before publishing")
+    if require_immutable_release:
+        try:
+            immutable = api.get(f"{root}/immutable-releases")
+        except APIError as error:
+            raise ReleaseError(f"Cannot verify repository release immutability: {error}") from None
+        require(immutable.get("enabled") is True,
+                "Enable release immutability in the plugin repository before publishing")
     release = find_release(api, root, tag)
     if release is None:
         release = api.send("POST", f"{root}/releases", {
@@ -492,7 +504,7 @@ def publish_bundle(api, repository, directory, expected_digests):
     def current():
         observed = api.get(f"{root}/releases/{release_id}")
         require(observed["tag_name"] == tag, "Release tag changed")
-        if not observed["draft"]:
+        if not observed["draft"] and require_immutable_release:
             check_immutable_release(observed)
         return observed
 
@@ -503,14 +515,19 @@ def publish_bundle(api, repository, directory, expected_digests):
 
     release = current()
     assets = release_assets(api, root, release)
-    check_assets(assets, files, release["draft"], complete=not release["draft"])
+    check_assets(assets, files, release["draft"], complete=not release["draft"],
+                 require_immutable_release=require_immutable_release)
     if not release["draft"]:
+        if not require_immutable_release:
+            require(all(read_asset(api, root, assets[name]) == data for name, data in files.items()),
+                    "Published release bytes differ from verified bundle")
+            return {"published": "false", "release_id": str(release_id), "tag": tag}
         return {"published": "true", "release_id": str(release_id), "tag": tag}
     draft()
-    # Receipt-first upload freezes provenance before any archive is exposed.
+    # Upload provenance before exposing archive assets.
     for name in [RECEIPT, *sorted(item["name"] for item in receipt["archives"]), SUMS]:
         assets = release_assets(api, root, release)
-        check_assets(assets, files, True)
+        check_assets(assets, files, True, require_immutable_release=require_immutable_release)
         asset = assets.get(name)
         if asset and asset["state"] == "uploaded":
             continue
@@ -529,8 +546,10 @@ def publish_bundle(api, repository, directory, expected_digests):
     # Publishing changes only visibility; release notes remain operator-owned.
     published = api.send("PATCH", f"{root}/releases/{release_id}", {"draft": False})
     require(published.get("draft") is False and published.get("tag_name") == tag, "Release did not become public")
-    check_immutable_release(published)
-    check_assets(release_assets(api, root, published), files, False, complete=True)
+    if require_immutable_release:
+        check_immutable_release(published)
+    assets = release_assets(api, root, published)
+    check_assets(assets, files, False, complete=True)
     return {"published": "true", "release_id": str(release_id), "tag": tag}
 
 
@@ -540,6 +559,8 @@ def main():
     for name in ("resolve", "verify", "publish"):
         command = commands.add_parser(name)
         command.add_argument("--repository", required=True)
+        if name != "resolve":
+            command.add_argument("--require-immutable-release", choices=("true", "false"), default="true")
         if name != "publish":
             command.add_argument("--ref", required=True)
             command.add_argument("--publish", choices=("true", "false"), required=True)
@@ -561,13 +582,14 @@ def main():
         elif args.command == "verify":
             result = verify(api, args.repository, args.ref, args.publish == "true", args.commit, args.build_artifact_id,
                             args.run_id, args.ci_artifact, args.workflow_ref, args.workflow_sha,
-                            args.output.resolve())
+                            args.output.resolve(), args.require_immutable_release == "true")
             if args.publish == "false":
                 print("Dry run: no Release writes. Publication requires a signed annotated v" +
                       json.loads((args.output / RECEIPT).read_bytes())["version"] +
                       " tag at the verified commit; record manual acceptance in the Release notes.")
         else:
-            result = publish_bundle(api, args.repository, args.directory, args.asset_digests)
+            result = publish_bundle(api, args.repository, args.directory, args.asset_digests,
+                                    args.require_immutable_release == "true")
         if "GITHUB_OUTPUT" in os.environ:
             with open(os.environ["GITHUB_OUTPUT"], "a") as output:
                 for key, value in result.items():

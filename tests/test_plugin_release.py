@@ -330,6 +330,7 @@ class ReleaseTests(unittest.TestCase):
         output = runner / "output"
         with patch.dict(os.environ, {"RUNNER_TEMP": str(runner), "GH_TOKEN": "fake",
                                      "GH_REPOSITORY": REPOSITORY, "GITHUB_OUTPUT": str(output),
+                                     "RELEASE_REQUIRE_IMMUTABLE": "true",
                                      "PLUGIN_RELEASE_SHA256": release.sha256(SCRIPT.read_bytes()), **environment}), \
                 patch.object(subprocess, "run", side_effect=run_pinned), \
                 redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
@@ -582,6 +583,130 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(self.publish()["published"], "true")
         self.assertEqual(self.api.writes, writes)
 
+    def test_mutable_publish_and_public_repeat_use_trusted_inputs(self):
+        self.api.immutability["enabled"] = False
+        self.verify(require_immutable_release=False)
+        expected = self.files()
+        result = release.publish_bundle(self.api, REPOSITORY, self.output, self.asset_digests, False)
+        self.assertEqual(result["published"], "true")
+        self.assertFalse(any(path.endswith("/immutable-releases") for _, path in self.api.calls))
+        writes = copy.deepcopy(self.api.writes)
+        result = self.verify_again(require_immutable_release=False)
+        self.assertEqual(result["public_repeat"], "true")
+        self.assertEqual({p.name: p.read_bytes() for p in (self.root / "recovered").iterdir()}, expected)
+        self.assertEqual(self.api.writes, writes)
+        retry = release.publish_bundle(self.api, REPOSITORY, self.output, self.asset_digests, False)
+        self.assertEqual(retry["published"], "false")
+        self.assertEqual(self.api.writes, writes)
+
+    def test_mutable_repeat_rejects_stale_ci_and_changed_public_files(self):
+        self.api.immutability["enabled"] = False
+        self.verify(require_immutable_release=False)
+        release.publish_bundle(self.api, REPOSITORY, self.output, self.asset_digests, False)
+        asset = next(a for a in self.api.assets.values() if a["name"] == release.RECEIPT)
+        original = self.api.asset_bytes[asset["id"]]
+        forged = json.loads(original)
+        forged["workflow"] = {"ref": release.WORKFLOW + "c" * 40, "sha": "c" * 40}
+        data = release.canonical(forged)
+        self.api.asset_bytes[asset["id"]] = data
+        asset.update(size=len(data), digest="sha256:" + release.sha256(data))
+        self.assert_no_writes(lambda: self.verify_again(require_immutable_release=False), "conflicts")
+        self.api.asset_bytes[asset["id"]] = original
+        asset.update(size=len(original), digest="sha256:" + release.sha256(original))
+        self.api.artifacts[20]["expired"] = True
+        self.assert_no_writes(lambda: self.verify_again(require_immutable_release=False), "expired")
+        self.api.artifacts[20]["expired"] = False
+        self.api.rerun_ci(self.archives)
+        self.assert_no_writes(lambda: self.verify_again(require_immutable_release=False), "conflicts")
+
+    def test_mutable_draft_recovery_is_create_only(self):
+        self.api.immutability["enabled"] = False
+        self.verify(require_immutable_release=False)
+        self.api.add_draft()
+        files = self.files()
+        self.api.add_asset(release.RECEIPT, files[release.RECEIPT])
+        starter = self.api.add_asset("widget.zip", b"partial", state="starter")
+        self.assert_no_writes(lambda: release.publish_bundle(
+            self.api, REPOSITORY, self.output, self.asset_digests, False), "operator reconciliation")
+        del self.api.assets[starter["id"]]
+        self.api.add_asset("widget.zip", b"conflict")
+        self.assert_no_writes(lambda: release.publish_bundle(
+            self.api, REPOSITORY, self.output, self.asset_digests, False), "conflicts")
+        asset = next(a for a in self.api.assets.values() if a["name"] == "widget.zip")
+        del self.api.assets[asset["id"]]
+        release.publish_bundle(self.api, REPOSITORY, self.output, self.asset_digests, False)
+        self.assertFalse(any(step == "delete" for step, _ in self.api.writes))
+        self.assertEqual({a["name"]: self.api.asset_bytes[a["id"]] for a in self.api.assets.values()}, files)
+
+    def test_mutable_draft_rejects_self_consistent_forged_provenance(self):
+        self.verify(require_immutable_release=False)
+        receipt = json.loads(self.files()[release.RECEIPT])
+        receipt["workflow"] = {"ref": release.WORKFLOW + "c" * 40, "sha": "c" * 40}
+        receipt["ci"]["run_id"] = 99
+        files = release.assemble(receipt, self.archives)
+        self.api.add_draft()
+        for name, data in files.items():
+            self.api.add_asset(name, data)
+        self.assert_no_writes(lambda: self.verify_again(require_immutable_release=False), "conflicts")
+        self.assertIn(("GET", API_ROOT + "/actions/runs/10"), self.api.calls)
+        self.assertNotIn(("GET", API_ROOT + "/actions/runs/99"), self.api.calls)
+        self.api.assets.clear()
+        for name, data in self.files().items():
+            self.api.add_asset(name, data)
+        self.api.artifacts[20]["expired"] = True
+        self.assert_no_writes(lambda: self.verify_again(require_immutable_release=False), "expired")
+        self.api.artifacts[20]["expired"] = False
+        self.api.rerun_ci(self.archives)
+        self.assert_no_writes(lambda: self.verify_again(require_immutable_release=False), "conflicts")
+
+    def test_publication_uses_metadata_without_redundant_downloads_or_strict_get(self):
+        for immutable in (True, False):
+            with self.subTest(immutable=immutable):
+                self.api = FakeGitHub(self.archives)
+                self.api.immutability["enabled"] = immutable
+                directory = self.root / str(immutable)
+                self.verify(output=directory, require_immutable_release=immutable)
+                self.api.calls.clear()
+                release.publish_bundle(self.api, REPOSITORY, directory, self.asset_digests, immutable)
+                self.assertFalse(any(method == "DOWNLOAD" and "/releases/assets/" in path
+                                     for method, path in self.api.calls))
+                patch_index = next(i for i, call in enumerate(self.api.calls) if call[0] == "PATCH")
+                self.assertNotIn(("GET", API_ROOT + "/releases/50"), self.api.calls[patch_index + 1:])
+
+    def test_mutable_publish_checks_asset_metadata_before_and_after_publication(self):
+        for phase in ("draft", "public"):
+            with self.subTest(phase=phase):
+                self.api = FakeGitHub(self.archives)
+                self.api.immutability["enabled"] = False
+                self.verify(output=self.root / phase, require_immutable_release=False)
+                original = self.api.list
+
+                def list_assets(path, key=None):
+                    result = original(path, key)
+                    if (path.endswith("/releases/50/assets") and len(result) == 3
+                            and self.api.releases[50]["draft"] == (phase == "draft")):
+                        result[0]["digest"] = "sha256:" + "0" * 64
+                    return result
+
+                with patch.object(self.api, "list", side_effect=list_assets):
+                    with self.assertRaisesRegex(release.ReleaseError, "conflicts"):
+                        release.publish_bundle(self.api, REPOSITORY, self.root / phase, self.asset_digests, False)
+                self.assertEqual(self.api.releases[50]["draft"], phase == "draft")
+                self.assertFalse(any(method == "DOWNLOAD" and "/releases/assets/" in path
+                                     for method, path in self.api.calls))
+
+    def test_mutable_public_repeat_skips_publish_even_if_release_disappears(self):
+        self.api.immutability["enabled"] = False
+        self.verify(require_immutable_release=False)
+        release.publish_bundle(self.api, REPOSITORY, self.output, self.asset_digests, False)
+        verified = self.verify_again(require_immutable_release=False)
+        del self.api.releases[50]
+        self.api.writes.clear()
+        job = workflow_job("publish")
+        self.assertIn("if: inputs.publish && needs.verify.outputs.public_repeat == 'false'", job)
+        self.assertEqual(verified["public_repeat"], "true")
+        self.assertEqual(self.api.writes, [])
+
     def test_release_published_before_immutability_was_enabled_requires_owner_handling(self):
         self.verify()
         self.api.add_draft()
@@ -788,7 +913,7 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(release.main(), 0)
         self.assertIn("signed annotated v0.2.0", stdout.getvalue())
         self.assertIn("manual acceptance", stdout.getvalue())
-        self.assertIn("commit=" + COMMIT + "\ntag=\nasset_digests=", output.read_text())
+        self.assertIn("commit=" + COMMIT + "\ntag=\npublic_repeat=false\nasset_digests=", output.read_text())
         self.assertEqual(self.api.writes, [])
 
     def test_dry_run_tag_uses_identical_assembly_without_writes(self):
@@ -1168,15 +1293,29 @@ class WorkflowBoundaryTests(unittest.TestCase):
         self.assertEqual(workflow.count("inputs.build"), 1)
         self.assertIn("      contents: read\n      actions: read", verify)
         self.assertIn("needs: [source, build]", verify)
+        self.assertIn("public_repeat: ${{ steps.bundle.outputs.public_repeat }}", verify)
+        self.assertIn("RELEASE_REQUIRE_IMMUTABLE: ${{ inputs.require_immutable_release }}", verify)
         self.assertIn("runs-on: ubuntu-24.04", verify)
         self.assertIn("ref: ${{ job.workflow_sha }}", verify)
         self.assertNotIn("--build'", verify)
         self.assertIn("      contents: write", publish)
         self.assertIn("needs: verify", publish)
+        self.assertIn("if: inputs.publish && needs.verify.outputs.public_repeat == 'false'", publish)
+        self.assertIn("RELEASE_REQUIRE_IMMUTABLE: ${{ inputs.require_immutable_release }}", publish)
         self.assertNotIn("actions: read", publish)
         self.assertIn("ref: ${{ job.workflow_sha }}", publish)
         self.assertNotIn("secrets", workflow)
         self.assertNotIn("RELEASE_BUILD", publish)
+
+    def test_public_repeat_output_requires_explicit_boolean(self):
+        verify = workflow_job("verify")
+        script = textwrap.dedent(re.search(
+            r"- name: Validate release state\n.*?        run: \|\n((?:          [^\n]*\n)+)", verify, re.S)[1])
+        for value, expected in (("true", 0), ("false", 0), ("", 1), ("invalid", 1)):
+            with self.subTest(value=value):
+                result = subprocess.run(["bash", "-e", "-c", script],
+                                        env={**os.environ, "PUBLIC_REPEAT": value}, capture_output=True)
+                self.assertEqual(result.returncode, expected)
 
     def test_steps_reject_modified_helper_without_executing_it(self):
         import runpy
