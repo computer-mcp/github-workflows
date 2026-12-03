@@ -60,7 +60,7 @@ has no access to the verification runner's files or job outputs. Only its
 archive artifact ID crosses into verification. Verification and publication
 execute only the helper from their own workflow revision. Their checkouts contain shared automation; caller source is read as data.
 
-Plugin repositories must enable GitHub release immutability in their repository
+By default, plugin repositories must enable GitHub release immutability in their repository
 settings before publishing. The helper checks `/repos/{owner}/{repo}/immutable-releases`
 through the API before any Release write and fails clearly unless it reports
 `enabled: true`. Server enforcement protects immutable release assets even if
@@ -71,18 +71,25 @@ the response after publishing a draft. A public but mutable release fails with
 an error requiring the repository owner to handle it; the workflow does not
 change it or report it as published.
 
+A repository with an accepted local versioning exception can set the checked-in
+caller input `require_immutable_release: false`. In this mode the publisher
+permits mutable releases and checks asset names, states, sizes and GitHub
+digests against the verified bundle before and after publication. Maintain the signed tag and coordinate manual attachment
+edits after all release workflows for that tag finish.
+
 | Input | Contract |
 | --- | --- |
 | `ref` | Required. `vX.Y.Z` (including `-alpha.N`, `-beta.N`, `-rc.N`) for publication; a version tag or commit for a dry run |
 | `publish` | Boolean, default `false` |
+| `require_immutable_release` | Boolean, default `true`. Set to `false` in the checked-in caller when its versioning policy permits mutable release attachments |
 | `build` | Required shell command run at the source checkout; a quoted absolute output-directory argument is appended. It must create that directory with only the plugin ZIP archives |
 | `ci_artifact` | Required exact artifact name from `ci.yml`; `${commit}` expands to the resolved full commit SHA. For matrix jobs, choose one exact matrix member |
 | `runner` | Build runner, default `ubuntu-24.04`; source resolution, verification and publication use fresh `ubuntu-24.04` runners. Python 3.13 is supplied for source resolution, building and verification |
 
 | Output | Contract |
 | --- | --- |
-| `published` | String `true` after publishing or verifying a complete public release with `immutable: true`; `false` for a dry run |
-| `release_id` | Published GitHub Release ID, empty for a dry run |
+| `published` | String `true` when the publish job publishes or verifies a matching public release against its saved bundle. A dry run or fresh mutable public repeat returns `false` |
+| `release_id` | GitHub Release ID from the publish job, empty for a dry run or mutable public repeat verified before that job |
 | `tag` | Verified version tag, empty for an untagged commit dry run |
 
 The release workflow must be pinned by its full commit SHA. Each trusted job
@@ -117,8 +124,13 @@ A failed publication can be retried with **Re-run failed jobs**. If verification
 already succeeded, the publish job downloads the same bundle artifact ID and
 uses the saved digest outputs; it does not derive a new artifact name from the
 retry's run attempt.
+If publication succeeded but its response or final check failed, a publish-only
+retry verifies the public release against that saved bundle, returns
+`published: true` and allows catalog notification. This retry makes no release
+writes. A fresh verification that observes a mutable public release skips the
+publish job and returns `published: false`.
 
-When verification runs again, a complete receipt in a draft freezes its
+With the default immutability requirement, a complete receipt in a draft freezes its
 provenance. Verification validates the recorded historical CI run attempt
 through the API: `.github/workflows/ci.yml`, event `push`, the repository's
 default branch, status `completed`, conclusion `success` and the exact source
@@ -129,20 +141,35 @@ attempt. A new CI attempt or a new release workflow pin does not change frozen
 provenance. If receipt upload itself was incomplete, no source has been frozen
 yet.
 
-Missing assets are uploaded; matching completed assets are retained. Only
-expected `starter` assets in a draft are removed and uploaded again. A completed
-asset conflict requires inspecting the unpublished draft and its intended
-source; the workflow does not replace it. If the recorded CI artifact expired
-or was removed, delete the unpublished draft, obtain fresh successful CI
-artifacts and dispatch again. This deliberately starts a new assembly with new
-provenance. Published tags and assets remain immutable.
+Missing assets are uploaded and matching completed assets are retained. With
+the default immutability requirement, expected `starter` assets in a draft are
+removed and uploaded again. In mutable mode, a starter or conflicting asset
+requires an operator to reconcile the draft before retrying. If a recorded CI
+artifact under the default policy expired or was removed, delete the unpublished
+draft, obtain fresh successful CI artifacts and dispatch again.
 
-An already public release must report `immutable: true`. It is checked against
+In mutable mode every verification selects the current successful CI artifact
+using the configured name and reconstructs the receipt from that artifact,
+the source and the bound workflow revision. An uploaded draft receipt must match
+that reconstruction. If CI has expired, obtain fresh successful CI evidence.
+If the selected CI or workflow revision changed, the reconstructed receipt
+differs and existing conflicting draft assets require operator reconciliation
+before a retry.
+
+With the default setting, an already public release must report `immutable: true`. It is checked against
 its frozen receipt and exact asset set and reported as published without writes.
 Verification still rebuilds the archives; it can compare against the public
 archive bytes after CI retention has expired. Notification failure needs only a
 rerun of the notification job or a manual dispatch of `notify-catalog.yml`;
 publication need not be repeated.
+
+For a mutable public repeat, verification reconstructs the complete expected
+receipt, archives and checksums from the signed source, currently selected
+successful CI artifact, isolated rebuild and bound workflow revision. It reads
+and compares every public asset and fails if the evidence is expired, changed
+or unavailable. The publish job and catalog notification are skipped. A manual
+replacement needs corresponding provenance and checksum files, and any consumer
+digest changes require separate approval.
 
 ## Maintaining the shared workflow
 
@@ -165,8 +192,9 @@ run the offline suite and verify that digest:
 .build/venv/bin/python scripts/check-workflows.py
 ```
 
-Release jobs have no shared concurrency group or caches. Callers must preserve
-running and queued publications; coordinate simultaneous dispatches for a tag.
+Release runs serialize per repository and ref with `queue: max`. GitHub permits
+up to 100 pending runs in a concurrency group and cancels additional runs.
+Release jobs use no caches.
 
 Frozen receipts from the original organization workflow remain valid provenance.
 Recovery preserves their original workflow identity and bytes; newly assembled

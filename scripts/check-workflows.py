@@ -70,7 +70,9 @@ def validate(root=ROOT):
         require(document["runs"]["using"] == "composite", str(path) + ": expected composite action")
         require(all("run" not in step or "shell" in step for step in document["runs"]["steps"]), "composite run steps need shells")
     release = read(root / ".github/workflows/plugin-release.yml")
-    require("concurrency" not in release, "release must preserve queued runs")
+    require(release.get("concurrency") == {
+        "group": "plugin-release-${{ github.repository }}-${{ inputs.ref }}", "queue": "max"},
+        "release must serialize each ref and preserve queued runs")
     require("cache" not in (root / ".github/workflows/plugin-release.yml").read_text().lower(), "release must not use caches")
     policy = read(root / ".github/workflows/source-policy.yml")
     ci = read(root / ".github/workflows/ci.yml")
@@ -88,12 +90,13 @@ def main():
         workflows = validate()
         print("PASS YAML structure, full pins and workflow boundaries")
         if executable := shutil.which("actionlint"):
-            # actionlint 1.7.12 predates GitHub's documented job workflow identity.
+            # actionlint 1.7.12 predates GitHub's workflow identity and concurrency queue.
             # Limit compatibility filtering to those exact properties; other
             # expression and shell errors remain fatal.
             subprocess.run([executable, "-ignore", r'property "workflow_(repository|sha|ref|file_path)" is not defined in object type',
+                            "-ignore", r'unexpected key "queue" for "concurrency" section',
                             *map(str, workflows)], check=True)
-            print("PASS actionlint (documented job.workflow_* compatibility filter)")
+            print("PASS actionlint (documented workflow identity and concurrency queue compatibility filters)")
         else:
             print("actionlint unavailable; Python YAML and contract validation completed")
         return 0

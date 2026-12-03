@@ -48,7 +48,7 @@ jobs:
 | Entry point | Inputs | Outputs and permissions |
 | --- | --- | --- |
 | [plugin-runtime.yml](.github/workflows/plugin-runtime.yml) | None | Pass/fail for `bin/plugin_runtime.py`; `contents: read` |
-| [plugin-release.yml](.github/workflows/plugin-release.yml) | Required `ref`, `build`, `ci_artifact`; `publish=false`, `runner=ubuntu-24.04` | `published`, `release_id`, `tag`; caller grants `contents: write`, `actions: read`; no secret inputs |
+| [plugin-release.yml](.github/workflows/plugin-release.yml) | Required `ref`, `build`, `ci_artifact`; `publish=false`, `require_immutable_release=true`, `runner=ubuntu-24.04` | `published`, `release_id`, `tag`; caller grants `contents: write`, `actions: read`; no secret inputs |
 | [actions/notify-catalog](actions/notify-catalog/action.yml) | Required `client-id`, `private-key` | `run-url`; receiver-scoped App token with `actions: write` |
 | [organization.yml](.github/workflows/organization.yml) | Required `declaration-revision`; `mode=online` or `offline`; optional secret `organization-token` | `declaration-revision`; GET-only observations; `contents: read` |
 | [policy.yml](.github/workflows/policy.yml) | Required `declaration-revision`; `path-exceptions=''` | `declaration-revision`; pass/fail; `contents: read` |
@@ -57,7 +57,7 @@ jobs:
 
 [Runtime adoption](docs/plugin-runtime.md) describes the unchanged digest
 contract. The [release guide](docs/plugin-release.md) covers
-reproducible archives, isolated builds, immutable publication and recovery.
+reproducible archives, isolated builds, publication policy and recovery.
 Notification requests the website's existing `pages.yml` on `master`, with no
 catalog metadata. `run-url` proves request acceptance; inspect that run for
 catalog validation and deployment.

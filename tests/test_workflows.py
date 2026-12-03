@@ -47,7 +47,10 @@ class WorkflowTests(unittest.TestCase):
 
     def test_release_and_runtime_keep_public_interfaces(self):
         release = workflows.read(ROOT / ".github/workflows/plugin-release.yml")["on"]["workflow_call"]
-        self.assertEqual(set(release["inputs"]), {"ref", "publish", "build", "ci_artifact", "runner"})
+        self.assertEqual(set(release["inputs"]), {"ref", "publish", "build", "ci_artifact", "runner",
+                                                  "require_immutable_release"})
+        self.assertEqual(release["inputs"]["require_immutable_release"]["default"], "true")
+        self.assertEqual(release["inputs"]["require_immutable_release"]["type"], "boolean")
         self.assertEqual(set(release["outputs"]), {"published", "release_id", "tag"})
         runtime = workflows.read(ROOT / ".github/workflows/plugin-runtime.yml")["on"]
         self.assertEqual(runtime["workflow_call"], "")

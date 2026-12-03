@@ -26,6 +26,8 @@ def run(stage):
             output.write(f"workflow_ref={reference}\nworkflow_sha={revision}\n")
     if stage in {"source", "verify"}:
         arguments += ["--ref", os.environ["RELEASE_REF"], "--publish", os.environ["RELEASE_PUBLISH"]]
+    if stage in {"verify", "publish"}:
+        arguments += ["--require-immutable-release", os.environ["RELEASE_REQUIRE_IMMUTABLE"]]
     if stage == "verify":
         for flag, variable in (("commit", "RELEASE_COMMIT"), ("build-artifact-id", "RELEASE_BUILD_ARTIFACT_ID"),
                                ("run-id", "GH_RUN_ID"), ("ci-artifact", "RELEASE_CI_ARTIFACT"),
