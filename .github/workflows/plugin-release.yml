@@ -34,7 +34,7 @@ on:
         value: ${{ jobs.verify.outputs.tag }}
 permissions: {}
 env:
-  PLUGIN_RELEASE_SHA256: 'a7622635843b200caf28dc61edc905eb1ec53c696b54794dbadf786063d130d9'
+  PLUGIN_RELEASE_SHA256: '3d071675e33f49ebbe185c47f9b8ac84d8a94c9f365e490f8fef2dbeb819e4b6'
 jobs:
   source:
     runs-on: ubuntu-24.04

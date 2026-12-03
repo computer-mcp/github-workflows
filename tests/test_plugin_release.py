@@ -168,7 +168,7 @@ class FakeGitHub:
             raise AssertionError(("LIST", route))
         return copy.deepcopy(result)
 
-    def download(self, path):
+    def download(self, path, *, accept="application/octet-stream"):
         route = self._record("DOWNLOAD", path)
         if route.startswith("/actions/artifacts/"):
             return self.artifact_bytes[int(route.split("/")[3])]
@@ -549,10 +549,10 @@ class ReleaseTests(unittest.TestCase):
                     del self.api.artifacts[20]
                 original = self.api.download
 
-                def download(path):
+                def download(path, **kwargs):
                     if mode == "gone" and "/actions/artifacts/" in path:
                         raise release.APIError(410, path)
-                    return original(path)
+                    return original(path, **kwargs)
 
                 with patch.object(self.api, "download", side_effect=download):
                     self.assert_no_writes(self.verify_again, "delete the unpublished draft release.*rerun release.yml")
@@ -1101,6 +1101,41 @@ class FormatAndTransportTests(unittest.TestCase):
         with patch.object(api, "get", side_effect=[{"items": list(range(100))}, {"items": [100]}]) as get:
             self.assertEqual(api.list(API_ROOT + "/example?filter=one", "items"), list(range(101)))
             self.assertIn("&per_page=100&page=2", get.call_args[0][0])
+
+    def test_archive_downloads_send_endpoint_accept_and_return_bytes(self):
+        plugin = zip_bytes({"computer-mcp-plugin.toml": MANIFEST})
+        archives = {"widget.zip": plugin}
+        fixtures = FakeGitHub(archives)
+        source = fixtures.artifacts[20]
+        ci = {"run_id": 10, "artifacts": [{"id": 20, "digest": source["digest"]}]}
+        asset = fixtures.add_asset("widget.zip", plugin)
+        responses = {
+            f"{API_ROOT}/actions/artifacts/{artifact_id}": ("application/vnd.github+json", release.canonical(metadata))
+            for artifact_id, metadata in fixtures.artifacts.items()
+        }
+        responses.update({
+            f"{API_ROOT}/actions/artifacts/{artifact_id}/zip": ("application/vnd.github+json", data)
+            for artifact_id, data in fixtures.artifact_bytes.items()
+        })
+        responses[f"{API_ROOT}/releases/assets/{asset['id']}"] = ("application/octet-stream", plugin)
+        api = release.GitHub("fake")
+
+        def open_request(request, *, timeout):
+            url = urlsplit(request.full_url)
+            self.assertEqual((url.scheme, url.netloc), ("https", "api.github.com"))
+            self.assertEqual(request.get_method(), "GET")
+            self.assertEqual(request.get_header("Authorization"), "Bearer fake")
+            accept, data = responses[url.path]
+            self.assertEqual(request.get_header("Accept"), accept, url.path)
+            return io.BytesIO(data)
+
+        with patch.object(api.opener, "open", side_effect=open_request):
+            with self.subTest(endpoint="CI archive"):
+                self.assertEqual(release.get_ci_archives(api, REPOSITORY, COMMIT, ci, None), archives)
+            with self.subTest(endpoint="build archive"):
+                self.assertEqual(release.get_build_archives(api, REPOSITORY, 30, 12, None), archives)
+            with self.subTest(endpoint="release asset"):
+                self.assertEqual(release.read_asset(api, API_ROOT, asset), plugin)
 
     def test_download_redirect_strips_token_and_requires_https(self):
         request = Request("https://api.github.com/repos/example/plugin/actions/artifacts/20/zip",

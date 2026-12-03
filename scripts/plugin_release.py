@@ -31,6 +31,7 @@ SHA = r"[0-9a-f]{40}"
 HASH = r"[0-9a-f]{64}"
 VERSION = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-(?:alpha|beta|rc)\.[1-9][0-9]*)?"
 ARCHIVE = r"[A-Za-z0-9][A-Za-z0-9_.-]*\.zip"
+GITHUB_JSON = "application/vnd.github+json"
 
 
 class ReleaseError(ValueError):
@@ -82,12 +83,11 @@ class GitHub:
         self.token = token
         self.opener = build_opener(SafeRedirect())
 
-    def _request(self, method, path, data=None, content_type="application/json", binary=False):
+    def _request(self, method, path, data=None, content_type="application/json", *, accept=GITHUB_JSON, binary=False):
         host = "https://uploads.github.com" if method == "POST" and "/assets?" in path else "https://api.github.com"
         require(path.startswith("/repos/") and not path.startswith("//"), "Invalid GitHub API path")
         headers = {"Authorization": f"Bearer {self.token}", "X-GitHub-Api-Version": "2022-11-28",
-                   "Accept": "application/octet-stream" if binary else "application/vnd.github+json",
-                   "Content-Type": content_type}
+                   "Accept": accept, "Content-Type": content_type}
         body = data if isinstance(data, bytes) else json.dumps(data).encode() if data is not None else None
         try:
             with self.opener.open(Request(host + path, data=body, headers=headers, method=method), timeout=60) as response:
@@ -111,8 +111,8 @@ class GitHub:
                 return result
         raise ReleaseError("GitHub pagination exceeded its limit")
 
-    def download(self, path):
-        return self._request("GET", path, binary=True)
+    def download(self, path, *, accept="application/octet-stream"):
+        return self._request("GET", path, accept=accept, binary=True)
 
     def send(self, method, path, data=None, content_type="application/json"):
         return self._request(method, path, data, content_type)
@@ -281,7 +281,7 @@ def get_ci_archives(api, repository, commit, ci, declared, recovering=False):
             require(datetime.fromisoformat(attempt["run_started_at"].replace("Z", "+00:00")) <= created
                     <= datetime.fromisoformat(attempt["updated_at"].replace("Z", "+00:00")),
                     "CI artifact was not created within the recorded CI attempt")
-        data = api.download(f"{root}/actions/artifacts/{source['id']}/zip")
+        data = api.download(f"{root}/actions/artifacts/{source['id']}/zip", accept=GITHUB_JSON)
     except APIError as error:
         if recovering and error.status in (404, 410):
             raise ReleaseError(recovery) from None
@@ -390,7 +390,7 @@ def get_build_archives(api, repository, artifact_id, run_id, declared):
     require(artifact.get("id") == artifact_id and not artifact.get("expired")
             and artifact.get("workflow_run", {}).get("id") == run_id,
             "Build artifact must be an available artifact from this release run")
-    data = api.download(f"{root}/actions/artifacts/{artifact_id}/zip")
+    data = api.download(f"{root}/actions/artifacts/{artifact_id}/zip", accept=GITHUB_JSON)
     require(sha256(data) == digest_value(artifact.get("digest")), "Downloaded build artifact digest mismatch")
     archives = zip_entries(data)
     archive_names(list(archives), declared)
