@@ -28,7 +28,7 @@ on:
         default: ubuntu-24.04
     outputs:
       published:
-        description: True when a release was published or an immutable release was verified
+        description: True when the publish job publishes or verifies its previously verified bundle
         value: ${{ jobs.publish.outputs.published || 'false' }}
       release_id:
         description: Published GitHub Release ID (empty for a dry run)
@@ -41,7 +41,7 @@ concurrency:
   group: plugin-release-${{ github.repository }}-${{ inputs.ref }}
   queue: max
 env:
-  PLUGIN_RELEASE_SHA256: '2c221de4a060724629248199bcf4e1e3ae0154bf67078e166c387410541e8cd1'
+  PLUGIN_RELEASE_SHA256: '4a0b3cf7c5f171e9116add428a77cdb3e799c171fc2490fe674a274d9821d3a5'
 jobs:
   source:
     runs-on: ubuntu-24.04

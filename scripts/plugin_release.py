@@ -521,7 +521,6 @@ def publish_bundle(api, repository, directory, expected_digests, require_immutab
         if not require_immutable_release:
             require(all(read_asset(api, root, assets[name]) == data for name, data in files.items()),
                     "Published release bytes differ from verified bundle")
-            return {"published": "false", "release_id": str(release_id), "tag": tag}
         return {"published": "true", "release_id": str(release_id), "tag": tag}
     draft()
     # Upload provenance before exposing archive assets.

@@ -88,7 +88,7 @@ edits after all release workflows for that tag finish.
 
 | Output | Contract |
 | --- | --- |
-| `published` | String `true` after publication or a verified immutable public repeat. A dry run or verified mutable public repeat returns `false` |
+| `published` | String `true` when the publish job publishes or verifies a matching public release against its saved bundle. A dry run or fresh mutable public repeat returns `false` |
 | `release_id` | GitHub Release ID from the publish job, empty for a dry run or mutable public repeat verified before that job |
 | `tag` | Verified version tag, empty for an untagged commit dry run |
 
@@ -124,6 +124,11 @@ A failed publication can be retried with **Re-run failed jobs**. If verification
 already succeeded, the publish job downloads the same bundle artifact ID and
 uses the saved digest outputs; it does not derive a new artifact name from the
 retry's run attempt.
+If publication succeeded but its response or final check failed, a publish-only
+retry verifies the public release against that saved bundle, returns
+`published: true` and allows catalog notification. This retry makes no release
+writes. A fresh verification that observes a mutable public release skips the
+publish job and returns `published: false`.
 
 With the default immutability requirement, a complete receipt in a draft freezes its
 provenance. Verification validates the recorded historical CI run attempt

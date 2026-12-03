@@ -596,7 +596,25 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual({p.name: p.read_bytes() for p in (self.root / "recovered").iterdir()}, expected)
         self.assertEqual(self.api.writes, writes)
         retry = release.publish_bundle(self.api, REPOSITORY, self.output, self.asset_digests, False)
-        self.assertEqual(retry["published"], "false")
+        self.assertEqual(retry["published"], "true")
+        self.assertEqual(self.api.writes, writes)
+
+    def test_mutable_publish_retry_after_lost_response_requests_notification(self):
+        self.api.immutability["enabled"] = False
+        verified = self.verify(require_immutable_release=False)
+        self.assertEqual(verified["public_repeat"], "false")
+        self.api.fail = ("publish", "after")
+        with self.assertRaises(release.APIError):
+            release.publish_bundle(self.api, REPOSITORY, self.output, self.asset_digests, False)
+        self.assertFalse(self.api.releases[50]["draft"])
+        writes = copy.deepcopy(self.api.writes)
+        result = release.publish_bundle(self.api, REPOSITORY, self.output, self.asset_digests, False)
+        self.assertEqual(result, {"published": "true", "release_id": "50", "tag": TAG})
+        self.assertEqual(self.api.writes, writes)
+        repeat = self.verify_again(require_immutable_release=False)
+        self.assertEqual(repeat["public_repeat"], "true")
+        self.assertIn("if: inputs.publish && needs.verify.outputs.public_repeat == 'false'",
+                      workflow_job("publish"))
         self.assertEqual(self.api.writes, writes)
 
     def test_mutable_repeat_rejects_stale_ci_and_changed_public_files(self):
