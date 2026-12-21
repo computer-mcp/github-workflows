@@ -4,7 +4,6 @@ on:
     branches: [master]
   pull_request:
     types: [opened, synchronize, reopened, edited]
-  merge_group:
 permissions:
   contents: read
 concurrency:

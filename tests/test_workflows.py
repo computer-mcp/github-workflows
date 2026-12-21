@@ -1,4 +1,3 @@
-import copy
 import importlib.util
 from pathlib import Path
 import tempfile
@@ -11,8 +10,10 @@ spec.loader.exec_module(workflows)
 
 
 class WorkflowTests(unittest.TestCase):
-    def test_actual_workflows_and_action_pass_contracts(self):
-        self.assertEqual(len(workflows.validate()), 8)
+    def test_actual_workflows_pass_contracts(self):
+        self.assertEqual({path.name for path in workflows.validate()},
+                         {"ci.yml", "organization.yml", "policy.yml", "result.yml",
+                          "source-policy.yml", "terminal-demo.yml"})
 
     def test_duplicate_yaml_keys_are_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -26,34 +27,11 @@ class WorkflowTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "full SHA"):
                 workflows.check_uses({"uses": use})
 
-    def test_notify_action_retains_receiver_permissions_and_output(self):
-        action = workflows.read(ROOT / "actions/notify-catalog/action.yml")
-        token = action["runs"]["steps"][0]["with"]
-        self.assertEqual(token["owner"], "computer-mcp")
-        self.assertEqual(token["repositories"], "computer-mcp.github.io")
-        self.assertEqual(token["permission-actions"], "write")
-        self.assertEqual(set(action["inputs"]), {"client-id", "private-key"})
-        self.assertEqual(set(action["outputs"]), {"run-url"})
-
-    def test_policy_path_exceptions_are_optional_and_passed_as_data(self):
+    def test_policy_declares_only_the_rules_revision(self):
         workflow = workflows.read(ROOT / ".github/workflows/policy.yml")
-        argument = workflow["on"]["workflow_call"]["inputs"]["path-exceptions"]
-        self.assertEqual(argument["type"], "string")
-        self.assertEqual(argument["default"], "")
+        self.assertEqual(set(workflow["on"]["workflow_call"]["inputs"]), {"declaration-revision"})
         step = workflow["jobs"]["policy"]["steps"][-1]
-        self.assertEqual(step["env"]["PATH_EXCEPTIONS"], "${{ inputs.path-exceptions }}")
-        self.assertIn('--path-exceptions "$PATH_EXCEPTIONS"', step["run"])
-        self.assertNotIn("${{ inputs.path-exceptions }}", step["run"])
-
-    def test_release_and_runtime_keep_public_interfaces(self):
-        release = workflows.read(ROOT / ".github/workflows/plugin-release.yml")["on"]["workflow_call"]
-        self.assertEqual(set(release["inputs"]), {"ref", "publish", "build", "ci_artifact", "runner",
-                                                  "require_immutable_release"})
-        self.assertEqual(release["inputs"]["require_immutable_release"]["default"], "true")
-        self.assertEqual(release["inputs"]["require_immutable_release"]["type"], "boolean")
-        self.assertEqual(set(release["outputs"]), {"published", "release_id", "tag"})
-        runtime = workflows.read(ROOT / ".github/workflows/plugin-runtime.yml")["on"]
-        self.assertEqual(runtime["workflow_call"], "")
+        self.assertIn('--declaration-revision "$DECLARATION_REVISION"', step["run"])
 
     def test_terminal_demo_interface_and_permissions(self):
         workflow = workflows.read(ROOT / ".github/workflows/terminal-demo.yml")

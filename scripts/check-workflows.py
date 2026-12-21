@@ -10,6 +10,8 @@ import sys
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+WORKFLOW_REPOSITORY = "${{ fromJSON(toJSON(job)).workflow_repository }}"
+WORKFLOW_SHA = "${{ fromJSON(toJSON(job)).workflow_sha }}"
 
 
 class UniqueLoader(yaml.BaseLoader):
@@ -60,20 +62,17 @@ def validate(root=ROOT):
             for step in job["steps"]:
                 require(isinstance(step, dict) and (("uses" in step) != ("run" in step)), name + ": invalid step")
                 require("<<'PY'" not in step.get("run", ""), name + ": scripts belong in scripts/")
-            if "workflow_call" in document["on"] and not (path.name == "plugin-release.yml" and name == "build"):
-                require(any(step.get("with", {}).get("ref") == "${{ job.workflow_sha }}" and
-                            step.get("with", {}).get("repository") == "${{ job.workflow_repository }}"
-                            for step in job["steps"]), name + ": shared implementation checkout must use job.workflow_sha")
-    for path in (root / "actions").glob("*/action.yml"):
-        document = read(path)
-        check_uses(document)
-        require(document["runs"]["using"] == "composite", str(path) + ": expected composite action")
-        require(all("run" not in step or "shell" in step for step in document["runs"]["steps"]), "composite run steps need shells")
-    release = read(root / ".github/workflows/plugin-release.yml")
-    require(release.get("concurrency") == {
-        "group": "plugin-release-${{ github.repository }}-${{ inputs.ref }}", "queue": "max"},
-        "release must serialize each ref and preserve queued runs")
-    require("cache" not in (root / ".github/workflows/plugin-release.yml").read_text().lower(), "release must not use caches")
+            if "workflow_call" in document["on"]:
+                for guard, checkout in zip(job["steps"], job["steps"][1:]):
+                    inputs = checkout.get("with", {})
+                    if (checkout.get("uses", "").startswith("actions/checkout@") and
+                            inputs.get("path") == ".shared" and inputs.get("ref") == WORKFLOW_SHA and
+                            inputs.get("repository") == WORKFLOW_REPOSITORY and
+                            guard.get("env") == {"WORKFLOW_REPOSITORY": WORKFLOW_REPOSITORY, "WORKFLOW_SHA": WORKFLOW_SHA} and
+                            "run" in guard and "if" not in guard and "continue-on-error" not in guard):
+                        break
+                else:
+                    raise ValueError(name + ": shared checkout must validate and use the reusable workflow identity")
     policy = read(root / ".github/workflows/source-policy.yml")
     ci = read(root / ".github/workflows/ci.yml")
     require("edited" in policy["on"]["pull_request"]["types"], "policy must rerun for title edits")
@@ -90,13 +89,8 @@ def main():
         workflows = validate()
         print("PASS YAML structure, full pins and workflow boundaries")
         if executable := shutil.which("actionlint"):
-            # actionlint 1.7.12 predates GitHub's workflow identity and concurrency queue.
-            # Limit compatibility filtering to those exact properties; other
-            # expression and shell errors remain fatal.
-            subprocess.run([executable, "-ignore", r'property "workflow_(repository|sha|ref|file_path)" is not defined in object type',
-                            "-ignore", r'unexpected key "queue" for "concurrency" section',
-                            *map(str, workflows)], check=True)
-            print("PASS actionlint (documented workflow identity and concurrency queue compatibility filters)")
+            subprocess.run([executable, *map(str, workflows)], check=True)
+            print("PASS actionlint")
         else:
             print("actionlint unavailable; Python YAML and contract validation completed")
         return 0

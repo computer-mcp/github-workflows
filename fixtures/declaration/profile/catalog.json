@@ -43,46 +43,6 @@
           "about": "homebrew-tap fixture About",
           "outcome": "Run homebrew-tap",
           "icon": "assets/mark.svg"
-        },
-        {
-          "name": "plugin-claude",
-          "kind": "tool",
-          "title": "plugin-claude",
-          "about": "plugin-claude fixture About",
-          "outcome": "Run plugin-claude",
-          "icon": "assets/mark.svg"
-        },
-        {
-          "name": "plugin-codex",
-          "kind": "tool",
-          "title": "plugin-codex",
-          "about": "plugin-codex fixture About",
-          "outcome": "Run plugin-codex",
-          "icon": "assets/mark.svg"
-        },
-        {
-          "name": "plugin-computer-use",
-          "kind": "tool",
-          "title": "plugin-computer-use",
-          "about": "plugin-computer-use fixture About",
-          "outcome": "Run plugin-computer-use",
-          "icon": "assets/mark.svg"
-        },
-        {
-          "name": "plugin-cursor",
-          "kind": "tool",
-          "title": "plugin-cursor",
-          "about": "plugin-cursor fixture About",
-          "outcome": "Run plugin-cursor",
-          "icon": "assets/mark.svg"
-        },
-        {
-          "name": "plugin-swift-format",
-          "kind": "tool",
-          "title": "plugin-swift-format",
-          "about": "plugin-swift-format fixture About",
-          "outcome": "Run plugin-swift-format",
-          "icon": "assets/mark.svg"
         }
       ]
     }

@@ -29,7 +29,7 @@ def read_catalog(root, organization, revision=None):
                 raise ValueError("catalog group repositories must be a nonempty array")
             for entry in group["repositories"]:
                 name, about = entry["name"], entry["about"]
-                if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+", name) or name in {".", "..", ".github", ".github-private"}:
+                if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+", name) or name in {".", "..", ".github"}:
                     raise ValueError("invalid public catalog repository name")
                 if name.lower() in entries:
                     raise ValueError("duplicate catalog repository: " + name)
@@ -41,12 +41,15 @@ def read_catalog(root, organization, revision=None):
     return entries
 
 
-def membership(entries, repositories):
+def public_repositories(repositories):
     if not isinstance(repositories, list) or any(not isinstance(repo, dict) or not isinstance(repo.get("name"), str)
             or any(type(repo.get(key)) is not bool for key in ("private", "archived", "fork")) for repo in repositories):
         raise ValueError("GitHub returned an invalid repository inventory")
-    live = {repo["name"].lower(): repo for repo in repositories
-            if not repo["private"] and not repo["archived"] and not repo["fork"] and repo["name"] != ".github"}
+    return [repo for repo in repositories if not (repo["private"] or repo["archived"] or repo["fork"])]
+
+
+def membership(entries, repositories):
+    live = {repo["name"].lower(): repo for repo in repositories if repo["name"] != ".github"}
     findings = [f"DRIFT catalog: missing {name}" for name in sorted(live.keys() - entries.keys())]
     findings += [f"DRIFT catalog: extra {name}" for name in sorted(entries.keys() - live.keys())]
     for name in sorted(live):
@@ -76,16 +79,22 @@ def main(argv=None):
         text = declaration.revision(args.declaration_root, args.declaration_revision, offline=args.mode == "offline")
         entries = read_catalog(args.declaration_root, args.organization, None if args.mode == "offline" else args.declaration_revision)
         api = Fixture(args.fixture) if args.fixture else GitHub()
-        repositories = api.collection(f"orgs/{args.organization}/repos?type=all")
+        repositories = public_repositories(api.collection(f"orgs/{args.organization}/repos?type=all"))
         findings = membership(entries, repositories)
         if args.scope == "full":
             expected = declaration.settings_policy(text)
             findings += settings.check(api, args.organization, expected, repositories)
         for finding in findings:
             print(" ".join(finding.splitlines()))
-        if not findings:
-            print("PASS organization membership and About" + (" and declared settings" if args.scope == "full" else ""))
-        return 2 if any(f.startswith("UNKNOWN ") for f in findings) else int(bool(findings))
+        if any(f.startswith("UNKNOWN ") for f in findings):
+            return 2
+        if any(f.startswith("DRIFT ") for f in findings):
+            return 1
+        suffix = ""
+        if args.scope == "full":
+            suffix = " and available declared settings" if findings else " and declared settings"
+        print("PASS organization membership and About" + suffix)
+        return 0
     except Unavailable as error:
         print("UNKNOWN organization: " + str(error))
         return 2
