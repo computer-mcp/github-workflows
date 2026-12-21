@@ -148,7 +148,7 @@ class PolicyRulesTests(unittest.TestCase):
         self.assertEqual(policy.added_findings("@@ -1 +1 @@\n-" + PRIVATE + "\n+safe\n", "file"), [])
 
     def test_merge_conflict_markers_are_rejected(self):
-        for marker in (CONFLICT, ">" * 7 + " feature", "|" * 7 + " base"):
+        for marker in (CONFLICT, "=" * 7, ">" * 7 + " feature", "|" * 7 + " base"):
             with self.subTest(marker=marker):
                 self.assertEqual(policy.content_findings("text", marker), ["text: merge conflict marker"])
         self.assertEqual(policy.content_findings("text", "Use '=' * 7 in the test.  "), [])
@@ -249,14 +249,18 @@ class GitRangeTests(unittest.TestCase):
         self.base = self.commit("docs: add a heading")
         self.write("README.md", f"Updated heading\n{separator}\n")
         self.write("docs/guide.md", f"Heading\n{separator}\n")
+        self.write("docs/guide.mdx", f"Heading\n{separator}\n")
         head = self.commit("docs: update headings")
         self.assertEqual(policy.check(self.root, self.event(head), "pull_request", RULES), [])
         self.base = head
         closing = ">" * 7 + " incoming"
         self.write("README.md", f"{CONFLICT}\nHeading\n{separator}\nAnother heading\n{closing}\n")
+        self.write("module.py", f"{separator}\n")
+        self.write("Module.swift", f"{separator}\n")
         head = self.commit("docs: update heading")
         self.assertCountEqual(policy.check(self.root, self.event(head), "pull_request", RULES), [
             "README.md:1: merge conflict marker", "README.md:5: merge conflict marker",
+            "module.py:1: merge conflict marker", "Module.swift:1: merge conflict marker",
         ])
 
     def test_local_paths_and_task_state_apply_to_documentation_and_fixtures(self):

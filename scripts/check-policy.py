@@ -24,8 +24,9 @@ AGENT_INSTRUCTIONS = ".agent/instructions/"
 # Ignore rules for the whole directory name no task file.
 AGENT_PATTERNS = {".agent/*", ".agent/**"}
 NESTED_REFERENCE = re.compile(r"[\w.:/\\-][/\\]$")
-# The outer markers identify a conflict. An equals-only line can be a Setext heading underline.
 CONFLICT_MARKER = re.compile(r"^[ \t]*(?:<{7,}|>{7,}|\|{7,})(?:[ \t][^\r\n]*)?\r?$", re.M)
+CONFLICT_SEPARATOR = re.compile(r"^[ \t]*={7,}[ \t]*\r?$", re.M)
+MARKDOWN_SUFFIXES = {".md", ".mdx", ".markdown"}
 SOURCE_SUFFIXES = set("""
     .applescript .bash .c .cc .cjs .clj .cpp .cs .cts .cxx .dart .ex .exs .fish .fs .go
     .h .hpp .hs .java .js .jsx .kt .kts .lua .m .mjs .mm .mts .php .pl .pm .ps1
@@ -100,13 +101,13 @@ def task_reference(text, *, path=False):
                for match in TASK_REFERENCE.finditer(text))
 
 
-def content_findings(label, text, *, path=False, restrict_names=False):
+def content_findings(label, text, *, path=False, restrict_names=False, allow_setext=False):
     findings = []
     if PRIVATE_PATH.search(text):
         findings.append(f"{label}: private machine path")
     if task_reference(text, path=path):
         findings.append(f"{label}: reference to local task state")
-    if CONFLICT_MARKER.search(text):
+    if CONFLICT_MARKER.search(text) or (not allow_setext and CONFLICT_SEPARATOR.search(text)):
         findings.append(f"{label}: merge conflict marker")
     if attribution(text):
         findings.append(f"{label}: tool or agent attribution")
@@ -146,11 +147,13 @@ def source_file(path, blob):
 
 def added_findings(patch, path, *, restrict_names=False):
     findings, number = [], None
+    allow_setext = Path(path).suffix.lower() in MARKDOWN_SUFFIXES
     for line in patch.split("\n"):
         if match := re.match(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@", line):
             number = int(match[1])
         elif number is not None and line.startswith("+"):
-            findings += content_findings(f"{path}:{number}", line[1:], restrict_names=restrict_names)
+            findings += content_findings(f"{path}:{number}", line[1:], restrict_names=restrict_names,
+                                         allow_setext=allow_setext)
             number += 1
         elif number is not None and line.startswith(" "):
             number += 1

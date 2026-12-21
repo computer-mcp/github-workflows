@@ -20,8 +20,8 @@ def require(text, phrases, label):
 
 def ruleset_declaration(body, name, expected, *, optional=False):
     # Match the entire declaration bullet so a contradictory clause cannot also match.
-    bullets = re.findall(r"^- [^\n]*(?:\n[ \t]+[^\n]+)*", body, re.M)
-    clauses = [" ".join(bullet.split()) for bullet in bullets if f"`{name}`" in bullet]
+    bullets = (" ".join(bullet.split()) for bullet in re.findall(r"^- [^\n]*(?:\n[ \t]+[^\n]+)*", body, re.M))
+    clauses = [bullet for bullet in bullets if f"`{name}`" in bullet]
     if not clauses and optional:
         return False
     if clauses != ["- " + expected]:

@@ -167,6 +167,11 @@ class OrganizationTests(unittest.TestCase):
             with self.subTest(clause=clause), self.assertRaisesRegex(ValueError, "Immutable release tags"):
                 declaration.settings_policy(original.replace(clause, replacement))
 
+    def test_release_tag_declaration_accepts_a_line_wrapped_ruleset_name(self):
+        text = (STANDARD / "MAINTENANCE.md").read_text()
+        wrapped = text.replace("`Immutable release tags`", "`Immutable\n  release tags`")
+        self.assertEqual(declaration.settings_policy(wrapped), self.policy)
+
     def test_credential_names_come_from_the_declaration(self):
         text = (STANDARD / "MAINTENANCE.md").read_text()
         self.policy = declaration.settings_policy(text.replace("<credentials>_CLIENT_ID", "<credentials>_IDENTIFIER"))
