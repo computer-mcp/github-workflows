@@ -7,7 +7,7 @@
 
 <h1 align="center">Shared Workflows</h1>
 
-<p align="center">Reusable workflows and checks for Computer MCP repositories: source policy, the organization check, the shared plugin runtime and plugin releases.</p>
+<p align="center">Reusable workflows and checks for Computer MCP repositories: source policy, organization settings, terminal recordings and CI results.</p>
 
 <p align="center">
   <a href="https://github.com/computer-mcp/github-workflows/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/computer-mcp/github-workflows/ci.yml?branch=master&label=CI&style=flat"></a>
@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="#workflows-and-actions">Workflows</a> ·
+  <a href="#workflows">Workflows</a> ·
   <a href="#pins-and-versions">Pins</a> ·
   <a href="#organization-check">Organization check</a> ·
   <a href="#source-policy">Source policy</a> ·
@@ -24,10 +24,9 @@
 
 ## Overview
 
-These workflows let every Computer MCP repository run the same checks and releases without
-keeping its own copy. The
+These workflows let every Computer MCP repository run the same checks with a shared implementation. The
 organization's [MAINTENANCE](https://github.com/computer-mcp/.github/blob/master/MAINTENANCE.md)
-owns the rules; this repository implements them. Organization and source checks read the
+declares the commit types and organization settings that these checks use. Organization and source checks read the
 caller's full `.github` commit SHA and report that revision. Missing or unsupported
 declarations fail explicitly.
 
@@ -43,24 +42,16 @@ jobs:
       declaration-revision: <declaration-sha>
 ```
 
-## Workflows and actions
+## Workflows
 
 | Entry point | Inputs | Outputs and permissions |
 | --- | --- | --- |
-| [plugin-runtime.yml](.github/workflows/plugin-runtime.yml) | None | Pass/fail for `bin/plugin_runtime.py`; `contents: read` |
-| [plugin-release.yml](.github/workflows/plugin-release.yml) | Required `ref`, `build`, `ci_artifact`; `publish=false`, `require_immutable_release=true`, `runner=ubuntu-24.04` | `published`, `release_id`, `tag`; caller grants `contents: write`, `actions: read`; no secret inputs |
-| [actions/notify-catalog](actions/notify-catalog/action.yml) | Required `client-id`, `private-key` | `run-url`; receiver-scoped App token with `actions: write` |
-| [organization.yml](.github/workflows/organization.yml) | Required `declaration-revision`; `mode=online` or `offline`; optional secret `organization-token` | `declaration-revision`; GET-only observations; `contents: read` |
-| [policy.yml](.github/workflows/policy.yml) | Required `declaration-revision`; `path-exceptions=''` | `declaration-revision`; pass/fail; `contents: read` |
+| [source-policy.yml](.github/workflows/source-policy.yml) | Local PR and default-branch push events | Resolves the organization declaration and runs source policy |
+| [ci.yml](.github/workflows/ci.yml) | Local PR, default-branch push and manual events | Runs tests and validates workflow contracts |
+| [organization.yml](.github/workflows/organization.yml) | Required `declaration-revision`; `mode=online`, `scope=full`; optional secret `organization-token` | `declaration-revision`; GET-only observations; `contents: read` |
+| [policy.yml](.github/workflows/policy.yml) | Required `declaration-revision` | `declaration-revision`; pass/fail; `contents: read` |
 | [terminal-demo.yml](.github/workflows/terminal-demo.yml) | Required `artifact`, `executable`, `runner`; `archive=''`, `assets=.github/assets/terminal` | Pass/fail; `contents: read` |
 | [result.yml](.github/workflows/result.yml) | Required `needs-json`; `optional-jobs='[]'` | Pass/fail aggregate; `contents: read` |
-
-[Runtime adoption](docs/plugin-runtime.md) describes the unchanged digest
-contract. The [release guide](docs/plugin-release.md) covers
-reproducible archives, isolated builds, publication policy and recovery.
-Notification requests the website's existing `pages.yml` on `master`, with no
-catalog metadata. `run-url` proves request acceptance; inspect that run for
-catalog validation and deployment.
 
 Executable automation lives in lowercase `scripts/`; imported Python modules use
 snake_case. `tests/` and `fixtures/` hold offline evidence. Operating and adoption
@@ -71,51 +62,13 @@ guides live in `docs/`.
 This repository versions independently under the organization's
 [VERSIONING](https://github.com/computer-mcp/.github/blob/master/VERSIONING.md).
 Consumers pin a reviewed full 40-hex commit SHA. Released pins carry a `# vX.Y.Z`
-comment; in-progress pins carry no version comment. A tag is not needed to test
-an in-progress commit. Update interfaces and copied runtime bytes through
-consumer pull requests after a representative consumer run.
+comment. Use the commit SHA alone when verifying an in-progress consumer pin.
 
-Every reusable job executing shared scripts checks out its own repository at
-`job.workflow_sha`. These [GitHub workflow identity fields](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)
-refer to the reusable workflow rather than the caller. The release build job
-executes the caller's build on its own runner, without shared publisher code.
-
-Replace `<workflow-sha>` and `<declaration-sha>` below with full 40-hex SHAs:
-
-```yaml
-jobs:
-  runtime:
-    uses: computer-mcp/github-workflows/.github/workflows/plugin-runtime.yml@<workflow-sha>
-```
-
-A release caller grants the permission ceiling for the isolated jobs:
-
-```yaml
-jobs:
-  release:
-    permissions:
-      contents: write
-      actions: read
-    uses: computer-mcp/github-workflows/.github/workflows/plugin-release.yml@<workflow-sha>
-    with:
-      ref: ${{ inputs.ref }}
-      publish: ${{ inputs.publish }}
-      build: python3 scripts/build-package.py
-      ci_artifact: widget-${commit}
-```
-
-The release guide supplies the complete dispatch trigger. Release callers must
-preserve running and queued publications and use no caches. Notification remains
-a dependent job or step after successful publication:
-
-```yaml
-- name: Request catalog reconciliation
-  id: catalog
-  uses: computer-mcp/github-workflows/actions/notify-catalog@<workflow-sha>
-  with:
-    client-id: ${{ vars.CATALOG_APP_CLIENT_ID }}
-    private-key: ${{ secrets.CATALOG_APP_PRIVATE_KEY }}
-```
+Each reusable job checks out its own implementation using GitHub's
+`job.workflow_repository` and `job.workflow_sha` fields. The job validates the
+repository and commit before checkout. The expressions read those fields
+through the JSON form of the job context for compatibility with the current
+linter. [GitHub job context reference](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)
 
 ## Organization check
 
@@ -125,12 +78,15 @@ renderer owns the complete visual schema. Membership must equal the public,
 non-archived, non-fork inventory except `.github`. Every member needs a nonempty
 GitHub About exactly matching its catalog `about`.
 
-Settings come from MAINTENANCE's default branch, branch requirements, GitHub
-settings prose and App table. Checks cover squash-only merging, branch cleanup,
-workflow token permissions, default-branch protection, required checks, merge
-queues, installed Apps, permission/event/repository scopes and allowed
-secret/variable **names**. Fork branch names remain upstream-owned. All API
-operations are GET requests; secret values are never read.
+Full scope checks the retained public repositories and organization. It checks
+squash-only merges, branch cleanup, workflow token permissions, active
+default-branch rulesets, and required checks. The branch ruleset blocks deletion
+and force pushes and permits an organization administrator bypass. The audit
+requires exactly one owned `Immutable release tags` ruleset when MAINTENANCE
+declares it for `computer-mcp`. It protects `refs/tags/v*` from updates, deletion
+and force pushes with no bypass actors.
+App checks cover installations, permissions, events and repository scope.
+Actions credential checks read secret and variable names through GET requests.
 
 ```yaml
 jobs:
@@ -143,10 +99,12 @@ jobs:
 Online mode reads both documents at that revision and reports a missing
 `profile/catalog.json` before calling GitHub. Exit `0` means all observations
 match, `1` means drift/invalid input, and `2` means observations are unavailable.
-Administrative read access is needed for settings and App installation repository
-lists. A normal workflow token may produce unavailable observations. The optional
-`organization-token` secret accepts an already authorized credential; it does
-not provision credentials or authorize an additional stored secret.
+Use an organization owner's credential for administrative reads. The optional
+`organization-token` secret accepts an authorized credential. When the repository
+list endpoint rejects that credential with HTTP 403 or 404, the check reports
+that selected repository names remain unverified and checks the App's
+installation, permissions, events and selection mode against the organization
+endpoint. Other unavailable observations retain exit code `2`.
 
 `scope: membership` checks only the inventory and About sentences, which the
 workflow token can read; the `.github` repository's CI uses it. The default
@@ -158,64 +116,23 @@ its revision as fixture evidence and makes no live conformance claim.
 
 ## Source policy
 
-The implementation maps to [MAINTENANCE: Branches and changes](https://github.com/computer-mcp/.github/blob/master/MAINTENANCE.md#branches-and-changes)
-and [Signing](https://github.com/computer-mcp/.github/blob/master/MAINTENANCE.md#signing):
+PR titles and added commit subjects must use the Conventional Commit types
+declared in [MAINTENANCE](https://github.com/computer-mcp/.github/blob/master/MAINTENANCE.md#branches-and-changes).
+The policy checks PR titles and bodies, commit subjects and bodies, added text,
+and added or modified paths for tool attribution, concrete maintainer paths,
+merge conflict markers and references to local task state. Human co-author
+credits are allowed. Bare tool names are checked in PR titles, commit subjects
+and source code. Markdown, skill instructions and agent configuration may name
+tools. The [tool inventory](data/attribution-tools.json) supplies the names,
+attribution phrases and recognized addresses.
 
-| Declared rule | Enforcement |
-| --- | --- |
-| Owner identity and SSH signing; GitHub-created commits signed by GitHub | On default-branch pushes, every added commit must be GitHub-verified with reason `valid`, and use the declared owner identity plus an SSH signature or GitHub's `web-flow` committer identity |
-| Dependabot may author changes | Original authors are unrestricted; accepted committer/signature checks still apply |
-| Conventional Commit types, optional scope and breaking marker | PR titles and added commit subjects use the types parsed from the declaration |
-| No tool/agent attribution; human co-authors allowed | Attribution statements and identifiable tool/bot co-author trailers are rejected in PR titles and bodies, commit messages and added text; human co-authors and ordinary product references are retained |
-| No maintainer-machine paths or local task-state references | Added/modified paths, added text and messages are checked for concrete home-directory paths and local task-file references |
-| PR titles, added content and added/modified paths; verified default-branch commits | PR diffs use the merge base; pushes check their supplied range; removed lines are outside the added-content check |
+The root `.agent/instructions/` directory, `.agent/agents.yaml` and
+`.agent/agents.resolved` hold tracked guidance. Other paths within `.agent/` and
+nested agent directories are local task state.
 
-Local task state is any path under `.agent/` except the agents CLI's tracked
-instruction units in `.agent/instructions/`, its `.agent/agents.yaml`
-declaration and its `.agent/agents.resolved` lock at the repository root. An
-`.agent/` directory nested under the units or elsewhere remains task state;
-references to the whole root directory, such as an ignore rule for `.agent/*`,
-name no task file.
-
-`merge_group` checks queued content and paths. Temporary queue commits are not
-accepted default-branch commits; final push checks verify the accepted commits.
-The checker reads Git blobs and forces text diffs for text files so consumer
-attributes cannot suppress scanning. Binary payloads are not decoded; their
-paths are checked. Attribution recognition is textual, not proof of the identity
-of every named co-author. Attribution phrases, robot prefixes, tool names and exact email addresses are maintained in
-[data/attribution-tools.json](data/attribution-tools.json); matching is
-case-insensitive and also recognizes identities with a `[bot]` suffix.
-All message positions use the same attribution predicate: a listed phrase or
-robot prefix followed by a recognized tool/bot identity. Tool names require a
-word boundary; subsequent versions, CLI suffixes, links and explanations do not
-change the result. Co-author trailers with an email are classified by that email:
-listed tool addresses are rejected and other addresses are allowed, regardless of
-the name. Without an email, the tool-name rule applies. Human credits and ordinary
-technical names are allowed.
-
-Callers may set `path-exceptions` to a newline-separated string of
-repository-relative file globs (default empty). Matching is case-sensitive over
-the entire path using Python `fnmatchcase`: `*` matches any characters, including
-`/`; `?` matches one character, and `[seq]`/`[!seq]` match character sets.
-Use `/` separators without absolute paths or `.`/`..` components; blank lines
-are ignored. Matching files are exempt from home-directory path and local
-task-state reference checks in both their names and added text. Exceptions do
-not exempt attribution, PR titles or commit messages. The CLI accepts the same
-string with `--path-exceptions`.
-
-Each caller owns its exceptions and must document their scope and rationale in
-its CONTRIBUTING or repository-specific MAINTENANCE exceptions, as permitted by
-shared MAINTENANCE. Keep globs limited to the required fixtures or third-party
-text; other files remain checked. For example, a caller with documented synthetic
-path fixtures and bundled upstream examples can add:
-
-```yaml
-    with:
-      declaration-revision: <declaration-sha>
-      path-exceptions: |
-        tests/fixtures/paths/*
-        vendor/upstream/examples.md
-```
+Pull request diffs use the merge base. Pushes check their supplied range.
+The checker reads Git blobs, forces text diffs for text files and checks binary
+file paths.
 
 Keep policy separate from build/test CI. Title edits rerun policy without
 replacing an existing validation result:
@@ -227,7 +144,6 @@ on:
     types: [opened, synchronize, reopened, edited]
   push:
     branches: [master]
-  merge_group:
 permissions:
   contents: read
 concurrency:
@@ -242,8 +158,6 @@ jobs:
 
 This repository's [policy caller](.github/workflows/source-policy.yml) resolves
 organization default-branch rules to one SHA per run and calls the same policy.
-Until those rules reach the organization's default branch, this check correctly
-fails for missing declarations. No temporary organization revision is embedded.
 
 ## Terminal demo
 
@@ -287,7 +201,7 @@ always fail. Missing and malformed results fail too.
 jobs:
   validate:
     if: always()
-    needs: [package, runtime]
+    needs: [package, test]
     uses: computer-mcp/github-workflows/.github/workflows/result.yml@<workflow-sha>
     with:
       needs-json: ${{ toJSON(needs) }}
@@ -298,15 +212,14 @@ repository does not configure rulesets.
 
 ## Local verification
 
-Python 3.13+ runs runtime and release fixtures. Checkers use the standard library;
-YAML validation uses pinned PyYAML.
+CI uses Python 3.13. Workflow contract validation uses pinned PyYAML.
 
 ```sh
 python3 -m venv .build/venv
 .build/venv/bin/python -m pip install --no-cache-dir -r requirements-test.txt
 .build/venv/bin/python -m unittest discover -s tests
 .build/venv/bin/python scripts/check-workflows.py
-python3 scripts/plugin-runtime.py check-workflow
+actionlint .github/workflows/*.yml
 python3 scripts/check-organization.py --mode offline \
   --declaration-root fixtures/declaration \
   --declaration-revision 1111111111111111111111111111111111111111 \
@@ -317,13 +230,7 @@ The offline revision is a fixture label. For online checks, check out the select
 `.github` commit, pass its directory and actual SHA, select `--mode online` and
 omit `--fixture`. Online reads use Git objects at that SHA, not uncommitted edits.
 
-The workflow validator always checks YAML, duplicate keys, action pins and
-workflow boundaries. If actionlint is available it also runs that tool, filtering
-only the older-linter error for documented `job.workflow_*` fields. All other
-errors remain fatal. Tests cover runtime delivery, release assembly/recovery,
-publication fault injection, notifier transport, organization drift, source
-ranges and aggregation offline. Temporary environments belong in ignored
-`.build/` and may be removed after checking.
-
-The [adoption checklist](docs/adoption.md) names consumer files
-and rollout prerequisites.
+Tests cover organization drift, source policy, workflow contracts, terminal
+artifact resolution and CI result aggregation. Use the
+[adoption checklist](docs/adoption.md) to verify reusable workflow pins in
+consumer repositories.

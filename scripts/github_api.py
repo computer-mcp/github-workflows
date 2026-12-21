@@ -7,7 +7,9 @@ import subprocess
 
 
 class Unavailable(ValueError):
-    pass
+    def __init__(self, message, *, status=None):
+        super().__init__(message)
+        self.status = status
 
 
 def unique_object(pairs):
@@ -30,7 +32,9 @@ class GitHub:
         except (OSError, subprocess.SubprocessError):
             raise Unavailable(f"GET {path}: request unavailable") from None
         if result.returncode:
-            raise Unavailable(f"GET {path}: unavailable; check read permissions and resource existence")
+            failure = re.search(r"^gh: .*\(HTTP (\d{3})\)$", result.stderr, re.M)
+            status = int(failure[1]) if failure and "rate limit" not in result.stderr.lower() else None
+            raise Unavailable(f"GET {path}: unavailable; check read permissions and resource existence", status=status)
         try:
             return json.loads(result.stdout, object_pairs_hook=unique_object)
         except ValueError:

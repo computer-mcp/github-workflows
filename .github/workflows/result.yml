@@ -19,10 +19,23 @@ jobs:
     permissions:
       contents: read
     steps:
+      - name: Validate reusable workflow identity
+        env:
+          WORKFLOW_REPOSITORY: ${{ fromJSON(toJSON(job)).workflow_repository }}
+          WORKFLOW_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! [[ "$WORKFLOW_REPOSITORY" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ &&
+                  "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ &&
+                  "$WORKFLOW_SHA" != 0000000000000000000000000000000000000000 ]]; then
+            echo "Missing or invalid reusable workflow identity" >&2
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
+          repository: ${{ fromJSON(toJSON(job)).workflow_repository }}
+          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
           path: .shared
           persist-credentials: false
       - name: Require successful dependencies
