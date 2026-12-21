@@ -99,6 +99,17 @@ class PolicyRulesTests(unittest.TestCase):
                 self.assertTrue(policy.attribution("Co-Authored-By: Helper <" + email.upper() + ">"))
         self.assertFalse(policy.attribution("Co-Authored-By: Jane <noreply@openai.com.example.org>"))
 
+    def test_coauthor_checks_complete_tool_identity_and_recognized_email(self):
+        for identity, rejected in (
+            (OTHER_TOOL + " Code <helper@example.org>", True),
+            ("OpenAI " + TOOL + " <helper@example.org>", True),
+            (f"{OTHER_TOOL} Martin <{OTHER_TOOL.lower()}@example.org>", False),
+            ("Helper <noreply@openai.com>", True),
+        ):
+            with self.subTest(identity=identity):
+                message = "fix: update\n\nCo-Authored-By: " + identity
+                self.assertEqual(bool(policy.message_findings("commit", message, RULES)), rejected)
+
     def test_private_paths_and_task_references(self):
         for text in (PRIVATE, PRIVATE.replace("fixture-owner", "Jane Doe"), PRIVATE.replace("fixture-owner", "用户"),
                      PRIVATE.rsplit("/", 1)[0], TASK, "file://" + PRIVATE, "[local](" + TASK + ")"):
@@ -137,7 +148,7 @@ class PolicyRulesTests(unittest.TestCase):
         self.assertEqual(policy.added_findings("@@ -1 +1 @@\n-" + PRIVATE + "\n+safe\n", "file"), [])
 
     def test_merge_conflict_markers_are_rejected(self):
-        for marker in (CONFLICT, "=" * 7, ">" * 7 + " feature", "|" * 7 + " base"):
+        for marker in (CONFLICT, ">" * 7 + " feature", "|" * 7 + " base"):
             with self.subTest(marker=marker):
                 self.assertEqual(policy.content_findings("text", marker), ["text: merge conflict marker"])
         self.assertEqual(policy.content_findings("text", "Use '=' * 7 in the test.  "), [])
@@ -220,6 +231,8 @@ class GitRangeTests(unittest.TestCase):
         self.base = head
         self.write("script.py", f"# {TOOL.lower()}\n")
         self.write("script", f"#!/usr/bin/env python3\n# {PAIR_TOOL}\n")
+        for extension in ("mts", "cts", "cxx"):
+            self.write(f"module.{extension}", f"// {TOOL}\n")
         self.write("README.md", GENERATED + "\n" + CONFLICT + "\n")
         head = self.commit("feat: mention " + TOOL)
         findings = policy.check(self.root, self.event(head, "feat: support " + OTHER_TOOL),
@@ -227,6 +240,23 @@ class GitRangeTests(unittest.TestCase):
         self.assertCountEqual(findings, [
             "PR title: tool name", head + ": tool name", "README.md:1: tool or agent attribution",
             "README.md:2: merge conflict marker", "script.py:1: tool name", "script:2: tool name",
+            "module.mts:1: tool name", "module.cts:1: tool name", "module.cxx:1: tool name",
+        ])
+
+    def test_setext_headings_pass_and_conflict_boundaries_fail(self):
+        separator = "=" * 7
+        self.write("README.md", f"Heading\n{separator}\n")
+        self.base = self.commit("docs: add a heading")
+        self.write("README.md", f"Updated heading\n{separator}\n")
+        self.write("docs/guide.md", f"Heading\n{separator}\n")
+        head = self.commit("docs: update headings")
+        self.assertEqual(policy.check(self.root, self.event(head), "pull_request", RULES), [])
+        self.base = head
+        closing = ">" * 7 + " incoming"
+        self.write("README.md", f"{CONFLICT}\nHeading\n{separator}\nAnother heading\n{closing}\n")
+        head = self.commit("docs: update heading")
+        self.assertCountEqual(policy.check(self.root, self.event(head), "pull_request", RULES), [
+            "README.md:1: merge conflict marker", "README.md:5: merge conflict marker",
         ])
 
     def test_local_paths_and_task_state_apply_to_documentation_and_fixtures(self):

@@ -9,7 +9,7 @@ def section(text, heading):
     match = re.search(r"^## " + re.escape(heading) + r"\n(.*?)(?=^## |\Z)", text, re.M | re.S)
     if not match:
         raise ValueError(f"MAINTENANCE.md: missing {heading} section")
-    return " ".join(match[1].split())
+    return match[1]
 
 
 def require(text, phrases, label):
@@ -18,8 +18,19 @@ def require(text, phrases, label):
             raise ValueError(f"MAINTENANCE.md: unsupported or missing {label} declaration: {phrase}")
 
 
+def ruleset_declaration(body, name, expected, *, optional=False):
+    # Match the entire declaration bullet so a contradictory clause cannot also match.
+    bullets = re.findall(r"^- [^\n]*(?:\n[ \t]+[^\n]+)*", body, re.M)
+    clauses = [" ".join(bullet.split()) for bullet in bullets if f"`{name}`" in bullet]
+    if not clauses and optional:
+        return False
+    if clauses != ["- " + expected]:
+        raise ValueError(f"MAINTENANCE.md: unsupported or missing {name} ruleset declaration")
+    return True
+
+
 def source_policy(text):
-    changes = section(text, "Branches and changes")
+    changes = " ".join(section(text, "Branches and changes").split())
     require(changes, ["Pull request titles and commit subjects follow Conventional Commits",
                      "optional scope and `!`"], "source policy")
     types = re.search(r"Types are (.*?)\.", changes)
@@ -32,8 +43,28 @@ def source_policy(text):
 
 
 def settings_policy(text):
-    changes = section(text, "Branches and changes")
-    settings = section(text, "GitHub settings")
+    changes_body = section(text, "Branches and changes")
+    settings_body = section(text, "GitHub settings")
+    ruleset_declaration(
+        changes_body, "default branch",
+        "Each public repository has an active `default branch` ruleset that blocks deletion and force pushes "
+        "and accepts only squash-merged pull requests with passing required checks. Its bypass actor is "
+        "`OrganizationAdmin` with `always` mode. The ruleset omits `required_signatures` and `merge_queue`.",
+    )
+    ruleset_declaration(
+        settings_body, "default branch",
+        "Each public repository's `default branch` ruleset requires at least one check. "
+        "Each repository's CI owns which checks are required.",
+    )
+    release_repo = "computer-mcp"
+    release_tags_declared = ruleset_declaration(
+        settings_body, "Immutable release tags",
+        f"The `{release_repo}` repository has an active `Immutable release tags` ruleset for `refs/tags/v*` "
+        "that blocks updates, deletions and force pushes. It has no bypass actors.",
+        optional=True,
+    )
+    changes = " ".join(changes_body.split())
+    settings = " ".join(settings_body.split())
     require(settings, ["Every repository allows only squash merges and deletes merged branches.",
                        "read-only token that cannot approve pull requests.",
                        "Only these GitHub Apps are installed.", "exactly the listed permissions",
@@ -46,8 +77,7 @@ def settings_policy(text):
         raise ValueError("MAINTENANCE.md: missing default branch")
     if not credential_names:
         raise ValueError("MAINTENANCE.md: missing App credential naming declaration")
-    raw = text.split("## GitHub settings\n", 1)[1].split("\n## ", 1)[0]
-    rows = [line.strip().strip("|").split("|") for line in raw.splitlines() if line.startswith("|")]
+    rows = [line.strip().strip("|").split("|") for line in settings_body.splitlines() if line.startswith("|")]
     columns = ["App", "Permissions", "Installed on", "Credentials", "Stored in"]
     if len(rows) < 3 or [cell.strip() for cell in rows[0]] != columns:
         raise ValueError("MAINTENANCE.md: missing GitHub Apps table")
@@ -62,6 +92,7 @@ def settings_policy(text):
             raise ValueError("MAINTENANCE.md: duplicate or incomplete GitHub App")
         apps[slug] = {"permissions": permissions, "installed": sorted(installed), "prefix": prefix, "stored": stored}
     return {"default_branch": branch[1], "apps": apps,
+            "release_tags_repository": release_repo if release_tags_declared else None,
             "credential_variable": credential_names[1], "credential_secret": credential_names[2]}
 
 

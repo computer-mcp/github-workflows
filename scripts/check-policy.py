@@ -24,10 +24,11 @@ AGENT_INSTRUCTIONS = ".agent/instructions/"
 # Ignore rules for the whole directory name no task file.
 AGENT_PATTERNS = {".agent/*", ".agent/**"}
 NESTED_REFERENCE = re.compile(r"[\w.:/\\-][/\\]$")
-CONFLICT_MARKER = re.compile(r"^[ \t]*(?:<{7,}|={7,}|>{7,}|\|{7,})(?:[ \t][^\r\n]*)?\r?$", re.M)
+# The outer markers identify a conflict. An equals-only line can be a Setext heading underline.
+CONFLICT_MARKER = re.compile(r"^[ \t]*(?:<{7,}|>{7,}|\|{7,})(?:[ \t][^\r\n]*)?\r?$", re.M)
 SOURCE_SUFFIXES = set("""
-    .applescript .bash .c .cc .cjs .clj .cpp .cs .dart .ex .exs .fish .fs .go
-    .h .hpp .hs .java .js .jsx .kt .kts .lua .m .mjs .mm .php .pl .pm .ps1
+    .applescript .bash .c .cc .cjs .clj .cpp .cs .cts .cxx .dart .ex .exs .fish .fs .go
+    .h .hpp .hs .java .js .jsx .kt .kts .lua .m .mjs .mm .mts .php .pl .pm .ps1
     .py .pyi .r .rb .rs .scala .sh .sql .swift .ts .tsx .zig .zsh
 """.split())
 SOURCE_FILENAMES = {"dockerfile", "gnumakefile", "makefile"}
@@ -63,6 +64,7 @@ def tool_identity(value, *, coauthor=False):
     if any(email.casefold() in TOOL_EMAILS for email in emails):
         return True
     if coauthor and emails:
+        # Match a complete product identity so a shared first name can belong to a human co-author.
         return bool(TOOL_NAMES.fullmatch(name))
     return bool(TOOL_NAMES.match(value))
 

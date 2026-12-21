@@ -135,6 +135,38 @@ class OrganizationTests(unittest.TestCase):
         policy = declaration.settings_policy(changed)
         self.assertEqual(policy["default_branch"], "trunk")
 
+    def test_default_branch_declaration_requires_each_rule_clause(self):
+        original = (STANDARD / "MAINTENANCE.md").read_text()
+        for clause, contrary in (
+            ("accepts only squash-merged pull requests", "also accepts rebase-merged pull requests"),
+            ("passing required checks", "no required checks"),
+            ("`OrganizationAdmin`", "`RepositoryRole`"),
+            ("`always` mode", "`pull_request` mode"),
+            ("omits `required_signatures` and `merge_queue`", "requires `required_signatures` and `merge_queue`"),
+            ("requires at least one check", "requires no checks"),
+        ):
+            for replacement in ("", contrary):
+                with self.subTest(clause=clause, replacement=replacement):
+                    changed, count = re.subn(r"\s+".join(map(re.escape, clause.split())), replacement, original)
+                    self.assertEqual(count, 1)
+                    with self.assertRaisesRegex(ValueError, "default branch"):
+                        declaration.settings_policy(changed)
+
+    def test_competing_default_branch_declarations_are_rejected(self):
+        original = (STANDARD / "MAINTENANCE.md").read_text()
+        changed = original.replace("## GitHub settings", "- The `default branch` ruleset requires signed commits.\n\n"
+                                   "## GitHub settings")
+        with self.assertRaisesRegex(ValueError, "default branch"):
+            declaration.settings_policy(changed)
+
+    def test_release_tag_declaration_rejects_conflicting_conditions(self):
+        original = (STANDARD / "MAINTENANCE.md").read_text()
+        for clause, replacement in (("active `Immutable release tags`", "disabled `Immutable release tags`"),
+                                    ("`refs/tags/v*`", "`refs/tags/*`"),
+                                    ("no bypass actors", "an organization administrator bypass")):
+            with self.subTest(clause=clause), self.assertRaisesRegex(ValueError, "Immutable release tags"):
+                declaration.settings_policy(original.replace(clause, replacement))
+
     def test_credential_names_come_from_the_declaration(self):
         text = (STANDARD / "MAINTENANCE.md").read_text()
         self.policy = declaration.settings_policy(text.replace("<credentials>_CLIENT_ID", "<credentials>_IDENTIFIER"))
@@ -205,7 +237,7 @@ class OrganizationTests(unittest.TestCase):
         actors[0]["bypass_mode"] = "pull_request"
         self.assertTrue(any("bypass_actors" in finding for finding in self.check_settings()))
 
-    def test_optional_release_tag_ruleset_requires_immutable_version_tags(self):
+    def test_release_tag_ruleset_requires_immutable_version_tags(self):
         root = "repos/computer-mcp/computer-mcp/rulesets"
         path = root + "/2"
         for key, value in (("target", "branch"), ("enforcement", "disabled"),
@@ -216,9 +248,27 @@ class OrganizationTests(unittest.TestCase):
                 self.api = Fixture(FIXTURE)
                 self.api.responses[path][key] = value
                 self.assertTrue(any("Immutable release tags" in finding for finding in self.check_settings()))
-        self.api = Fixture(FIXTURE)
+
+    def test_declared_release_tag_ruleset_requires_exactly_one_owned_ruleset(self):
+        root = "repos/computer-mcp/computer-mcp/rulesets"
+        listing = root + "?includes_parents=true&per_page=100&page=1"
+        tags = self.api.responses[listing].pop()
+        tag_detail = self.api.responses.pop(root + "/2")
+        self.assertIn("DRIFT computer-mcp: expected one owned Immutable release tags ruleset; observed 0",
+                      self.check_settings())
+        self.api.responses[listing].extend((tags, {**tags, "id": 3}))
+        self.api.responses[root + "/2"] = tag_detail
+        self.api.responses[root + "/3"] = {**tag_detail, "id": 3}
+        self.assertIn("DRIFT computer-mcp: expected one owned Immutable release tags ruleset; observed 2",
+                      self.check_settings())
+
+    def test_release_tag_ruleset_is_required_by_its_declaration(self):
+        text = (STANDARD / "MAINTENANCE.md").read_text()
+        undeclared = re.sub(r"(?m)^- .*\x60Immutable release tags\x60.*\n(?:  .*\n)*", "", text)
+        self.policy = declaration.settings_policy(undeclared)
+        self.assertIn("DRIFT computer-mcp: unexpected Immutable release tags ruleset", self.check_settings())
+        root = "repos/computer-mcp/computer-mcp/rulesets"
         self.api.responses[root + "?includes_parents=true&per_page=100&page=1"].pop()
-        del self.api.responses[path]
         self.assertEqual(self.check_settings(), [])
 
     def test_apps_permissions_events_selection_and_credentials(self):

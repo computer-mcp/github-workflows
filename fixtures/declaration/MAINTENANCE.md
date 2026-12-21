@@ -13,11 +13,10 @@
   maintainer paths, merge conflict markers and references to local task state
   are prohibited. Bare tool names are prohibited in titles, subjects and source
   code. Markdown, skills and agent configuration may name tools.
-- Each public repository's active `default branch` ruleset blocks deletion and
-  force pushes. It allows only squash-merged pull requests and requires passing
-  status checks. Organization administrators can always bypass it.
-- The active `Immutable release tags` ruleset on `computer-mcp` protects
-  `refs/tags/v*` from updates, deletion and force pushes, with no bypass actors.
+- Each public repository has an active `default branch` ruleset that blocks
+  deletion and force pushes and accepts only squash-merged pull requests with
+  passing required checks. Its bypass actor is `OrganizationAdmin` with
+  `always` mode. The ruleset omits `required_signatures` and `merge_queue`.
 
 ## GitHub settings
 
@@ -27,6 +26,11 @@ About sentences and settings.
 - Every repository allows only squash merges and deletes merged branches. Its
   workflows, like the organization default, get a read-only token that cannot
   approve pull requests.
+- Each public repository's `default branch` ruleset requires at least one
+  check. Each repository's CI owns which checks are required.
+- The `computer-mcp` repository has an active `Immutable release tags`
+  ruleset for `refs/tags/v*` that blocks updates, deletions and force pushes.
+  It has no bypass actors.
 - Only these GitHub Apps are installed. Each has exactly the listed
   permissions, is installed only on the listed repositories and subscribes to
   no events:

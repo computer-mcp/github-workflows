@@ -86,6 +86,9 @@ def check(api, organization, declaration, repositories):
     observe(lambda: credential_findings(root, {}))
     repo_names = {repo["name"] for repo in repositories}
     declared = set(credentials).union(*(app["installed"] for app in apps.values()))
+    release_tags_repository = declaration["release_tags_repository"]
+    if release_tags_repository:
+        declared.add(release_tags_repository)
     findings.extend(f"DRIFT {repo}: declared in MAINTENANCE but absent from organization" for repo in sorted(declared - repo_names))
 
     def repository_findings(repo):
@@ -120,11 +123,13 @@ def check(api, organization, declaration, repositories):
             result.append(f"DRIFT {name}: expected one owned default branch ruleset; observed {len(branch_rulesets)}")
         else:
             result += ruleset_findings(name, branch_rulesets[0], target="branch")
-        if tag_rulesets:
-            if name == "computer-mcp" and len(tag_rulesets) == 1:
+        if name == release_tags_repository:
+            if len(tag_rulesets) == 1:
                 result += ruleset_findings(name, tag_rulesets[0], target="tag")
             else:
-                result.append(f"DRIFT {name}: unexpected Immutable release tags ruleset")
+                result.append(f"DRIFT {name}: expected one owned Immutable release tags ruleset; observed {len(tag_rulesets)}")
+        elif tag_rulesets:
+            result.append(f"DRIFT {name}: unexpected Immutable release tags ruleset")
         return result
 
     for repo in repositories:

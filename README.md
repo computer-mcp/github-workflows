@@ -80,10 +80,11 @@ GitHub About exactly matching its catalog `about`.
 
 Full scope checks the retained public repositories and organization. It checks
 squash-only merges, branch cleanup, workflow token permissions, active
-default-branch rulesets, required checks, and the optional release-tag ruleset
-on `computer-mcp`. The branch ruleset blocks deletion and force pushes and
-permits an organization administrator bypass. The release-tag ruleset protects
-`refs/tags/v*` from updates, deletion and force pushes with no bypass actors.
+default-branch rulesets, and required checks. The branch ruleset blocks deletion
+and force pushes and permits an organization administrator bypass. The audit
+requires exactly one owned `Immutable release tags` ruleset when MAINTENANCE
+declares it for `computer-mcp`. It protects `refs/tags/v*` from updates, deletion
+and force pushes with no bypass actors.
 App checks cover installations, permissions, events and repository scope.
 Actions credential checks read secret and variable names through GET requests.
 
