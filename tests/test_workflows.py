@@ -52,7 +52,9 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("outputs", job)
         self.assertNotIn("concurrency", workflow)
         self.assertNotIn("concurrency", job)
-        self.assertNotIn("cache", (ROOT / ".github/workflows/terminal-demo.yml").read_text().lower())
+        for step in workflow["jobs"]["demo"]["steps"]:
+            self.assertFalse(step.get("uses", "").startswith("actions/cache"))
+            self.assertNotIn("cache", step.get("with", {}))
 
     def test_terminal_demo_uses_caller_source_and_pinned_recording_check(self):
         steps = workflows.read(ROOT / ".github/workflows/terminal-demo.yml")["jobs"]["demo"]["steps"]
@@ -74,12 +76,19 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(executable["env"]["DEMO_EXECUTABLE"], "${{ inputs.executable }}")
         self.assertIn('--archive "$DEMO_ARCHIVE"', executable["run"])
         self.assertIn('--executable "$DEMO_EXECUTABLE"', executable["run"])
-        presentation = next(step for step in steps if step.get("uses", "").startswith("showxu/skills/"))
-        self.assertEqual(presentation["uses"],
-                         "showxu/skills/skills/github-readme-design/scripts@36707036061a2d0ba012184ef0b6d6820082127f")
-        self.assertEqual(presentation["with"], {"asset": "terminal", "command": "check",
-                                              "recording-only": "true", "assets": "${{ inputs.assets }}",
-                                              "executable": "${{ steps.executable.outputs.path }}"})
+        checkout = next(step for step in steps
+                        if step.get("with", {}).get("repository") == "swift-library/github-workflows")
+        self.assertRegex(checkout["with"]["ref"], r"^[0-9a-f]{40}$")
+        self.assertEqual(checkout["with"]["path"], ".recording-check")
+        recorder = next(step for step in steps if step.get("name") == "Check the terminal recording")
+        self.assertEqual(recorder["env"], {
+            "DEMO_ASSETS": "${{ inputs.assets }}",
+            "DEMO_EXECUTABLE": "${{ steps.executable.outputs.path }}",
+            "DEMO_DIRECTORY": "${{ steps.directory.outputs.path }}",
+        })
+        self.assertIn(".recording-check/scripts/check-demo.py", recorder["run"])
+        self.assertIn("--no-cache-dir", recorder["run"])
+        self.assertIn('--assets "$DEMO_ASSETS" --executable "$DEMO_EXECUTABLE"', recorder["run"])
         self.assertEqual(steps[-1]["if"], "always()")
 
 

@@ -16,13 +16,9 @@ import declaration
 ZERO = "0" * 40
 PRIVATE_PATH = re.compile(r"/(?:Users|home)/[\w. -]+(?:/|(?=[\s`\"')]|$))|"
                           r"[A-Za-z]:[\\/]Users[\\/][\w. -]+(?:[\\/]|(?=[\s`\"')]|$))")
-TASK_REFERENCE = re.compile(r"(?<![\w.-])[.]agent[/\\][^\s`\"'<>]+")
-# The agents CLI's instruction units, declaration and lock at the repository root
-# are tracked repository guidance; everything else under .agent/ is local task state.
-AGENT_FILES = {".agent/agents.yaml", ".agent/agents.resolved"}
-AGENT_INSTRUCTIONS = ".agent/instructions/"
-# Ignore rules for the whole directory name no task file.
-AGENT_PATTERNS = {".agent/*", ".agent/**"}
+TASK_REFERENCE = re.compile(r"(?<![\w.-])[.]agents?[/\\][^\s`\"'<>]+")
+# Bare directory and ignore patterns describe task state policy.
+AGENT_PATTERNS = {".agent/*", ".agent/**", ".agents/.facet/"}
 NESTED_REFERENCE = re.compile(r"[\w.:/\\-][/\\]$")
 CONFLICT_MARKER = re.compile(r"^[ \t]*(?:<{7,}|>{7,}|\|{7,})(?:[ \t][^\r\n]*)?\r?$", re.M)
 CONFLICT_SEPARATOR = re.compile(r"^[ \t]*={7,}[ \t]*\r?$", re.M)
@@ -84,21 +80,21 @@ def task_state(reference, *, path=False):
         reference = reference.rstrip(".,;:)]")
         if reference in AGENT_PATTERNS:
             return False
-    if reference in AGENT_FILES:
-        return False
-    if reference.startswith(AGENT_INSTRUCTIONS):
-        return ".agent" in reference[len(AGENT_INSTRUCTIONS):].split("/")
-    return True
+    parts = reference.split("/")
+    return (".agent" in parts
+            or any(pair == (".agents", ".facet") for pair in zip(parts, parts[1:]))
+            or parts[-1] == "facet.local.yaml")
 
 
 def task_reference(text, *, path=False):
-    if path and ".agent" in Path(text).parts:
+    if path:
         return task_state(text, path=True)
-    # A reference inside a longer path, such as another directory's agent folder or a
-    # parent-directory path, is not the repository's own guidance; a lone leading slash
-    # anchors an ignore rule.
-    return any(NESTED_REFERENCE.search(text[:match.start()]) or task_state(match.group())
-               for match in TASK_REFERENCE.finditer(text))
+    return any(
+        task_state(match.group())
+        or match.group().replace("\\", "/").partition("/")[0] == ".agent"
+        and NESTED_REFERENCE.search(text[:match.start()])
+        for match in TASK_REFERENCE.finditer(text)
+    )
 
 
 def content_findings(label, text, *, path=False, restrict_names=False, allow_setext=False):

@@ -80,14 +80,25 @@ jobs:
             --artifact-dir "$DEMO_ARTIFACT" --archive "$DEMO_ARCHIVE" \
             --executable "$DEMO_EXECUTABLE")"
           printf 'path=%s\n' "$executable" >> "$GITHUB_OUTPUT"
-      - name: Check the terminal recording
-        uses: showxu/skills/skills/github-readme-design/scripts@36707036061a2d0ba012184ef0b6d6820082127f
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          asset: terminal
-          command: check
-          recording-only: 'true'
-          assets: ${{ inputs.assets }}
-          executable: ${{ steps.executable.outputs.path }}
+          repository: swift-library/github-workflows
+          ref: 99e86dba7d2d69b8a002efc72a06420b4d02ce8f
+          path: .recording-check
+          persist-credentials: false
+      - name: Check the terminal recording
+        env:
+          DEMO_ASSETS: ${{ inputs.assets }}
+          DEMO_EXECUTABLE: ${{ steps.executable.outputs.path }}
+          DEMO_DIRECTORY: ${{ steps.directory.outputs.path }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv "$DEMO_DIRECTORY/venv"
+          python="$DEMO_DIRECTORY/venv/bin/python"
+          "$python" -m pip install --disable-pip-version-check --no-cache-dir -r .shared/requirements-test.txt
+          "$python" -I .recording-check/scripts/check-demo.py \
+            --assets "$DEMO_ASSETS" --executable "$DEMO_EXECUTABLE"
       - name: Remove temporary demo files
         if: always()
         env:

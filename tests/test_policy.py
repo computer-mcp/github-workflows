@@ -29,6 +29,7 @@ RULES = declaration.source_policy(TEXT)
 PRIVATE = "/".join(("", "Users", "fixture-owner", "project"))
 AGENT = ".agent"
 TASK = AGENT + "/plans/task.md"
+FACET_STATE = "/".join((".agents", ".facet", "cache", "state"))
 # Construct rejected literals without embedding them in the policy's own source.
 TOOL = "Co" + "dex"
 OTHER_TOOL = "Clau" + "de"
@@ -120,25 +121,37 @@ class PolicyRulesTests(unittest.TestCase):
             self.assertEqual(policy.content_findings("file", text, path=True), [])
 
     def test_agent_instruction_files_are_repository_guidance(self):
-        for text in (".agent/agents.yaml", ".agent/agents.resolved", ".agent/instructions/guide.md",
-                     ".agent/instructions/shared/repository-rules.md", "`.agent/instructions/shared/`",
-                     "/.agent/*", "`/.agent/*`", "!/.agent/instructions/",
-                     '"path" : ".agent/instructions/guide.md",', "Edit .agent/agents.yaml."):
+        for text in ("facet.yaml", "facet.lock", ".agents/instructions/guide.md",
+                     ".agents/instructions/shared/repository-rules.md", "`.agents/instructions/shared/`",
+                     "/.agent/*", "`/.agent/*`", "/.agents/.facet/",
+                     '"path" : ".agents/instructions/guide.md",', "Edit facet.yaml."):
             with self.subTest(text=text):
                 self.assertEqual(policy.content_findings("file", text), [])
-        for path in (".agent/agents.yaml", ".agent/agents.resolved", ".agent/instructions/guide.md"):
+        for path in ("facet.yaml", "facet.lock", ".agents/instructions/guide.md"):
             with self.subTest(path=path):
                 self.assertEqual(policy.content_findings(path, path, path=True), [])
         for text in (f"{AGENT}/.agents.lock", f"{AGENT}/cache/source", f"{AGENT}/agents.yaml.bak",
-                     f"{AGENT}/instructions/../plans/task.md", "/.agent/* and " + TASK,
+                     ".agents/instructions/" + "../plans/task.md", FACET_STATE, "/.agent/* and " + TASK,
                      f"{AGENT}/instructions/shared/{AGENT}/cache/state", f"nested/{AGENT}/agents.yaml",
                      f"../{AGENT}/instructions/guide.md", "https://example.org/r/blob/master/" + TASK):
             with self.subTest(text=text):
                 self.assertTrue(policy.content_findings("file", text))
         for path in (f"nested/{AGENT}/agents.yaml", f"{AGENT}/transaction.json", f"{AGENT}/instructions.md",
-                     f"{AGENT}/instructions/shared/{AGENT}/cache/state", ".agent/*"):
+                     "facet.local.yaml", FACET_STATE, f".agents/instructions/shared/{AGENT}/cache/state", ".agent/*"):
             with self.subTest(path=path):
                 self.assertTrue(policy.content_findings(path, path, path=True))
+
+    def test_policy_source_passes_its_content_rules(self):
+        for path in (Path(policy.__file__), Path(__file__)):
+            with self.subTest(path=path.name):
+                findings = [
+                    finding
+                    for number, line in enumerate(path.read_text().splitlines(), 1)
+                    for finding in policy.content_findings(
+                        f"{path.name}:{number}", line, restrict_names=True,
+                    )
+                ]
+                self.assertEqual(findings, [])
 
     def test_added_lines_exclude_context_and_deletions_and_include_plus_prefix(self):
         patch_text = "@@ -1,2 +1,2 @@\n-" + PRIVATE + "\n context\n+++ " + PRIVATE + "\n"
@@ -200,10 +213,10 @@ class GitRangeTests(unittest.TestCase):
         self.assertTrue(any("local task state" in f for f in findings))
 
     def test_committed_agent_instruction_files_pass_while_task_state_fails(self):
-        rules = ("/.agent/*", "!/.agent/instructions/", "!/.agent/agents.yaml", "!/.agent/agents.resolved")
+        rules = ("/.agent/*", "/.agents/.facet/", "facet.local.yaml")
         self.write(".gitignore", "\n".join(rules) + "\n")
-        self.write(".agent/instructions/guide.md", "# Guide\n")
-        self.write(".agent/agents.yaml",
+        self.write(".agents/instructions/guide.md", "# Guide\n")
+        self.write("facet.yaml",
             'version: 1\n'
             'components:\n'
             '  - kind: instructions\n'
@@ -211,7 +224,7 @@ class GitRangeTests(unittest.TestCase):
             '      - name: guide\n'
             f'    agents: [{OTHER_TOOL.lower()}-code, {TOOL.lower()}]\n'
         )
-        self.write(".agent/agents.resolved", '{"path" : ".agent/instructions/guide.md"}\n')
+        self.write("facet.lock", '{"path" : ".agents/instructions/guide.md"}\n')
         head = self.commit("docs: generate AGENTS.md from instruction units")
         self.assertEqual(policy.check(self.root, self.event(head), "pull_request", RULES), [])
         self.write(TASK, "private task\n")
@@ -221,8 +234,8 @@ class GitRangeTests(unittest.TestCase):
         self.assertEqual(findings, [TASK + ": reference to local task state"])
 
     def test_bare_tool_names_are_restricted_to_subject_and_source_checks(self):
-        for path in ("README.md", "docs/guide.md", "skills/example/SKILL.md", ".agent/agents.yaml",
-                     ".agent/agents.resolved", "fixtures/names.json", ".agent/instructions/guide.md"):
+        for path in ("README.md", "docs/guide.md", "skills/example/SKILL.md", "facet.yaml",
+                     "facet.lock", "fixtures/names.json", ".agents/instructions/guide.md"):
             self.write(path, TOOL + "\n")
         head = self.commit("docs: add examples\n\nUses " + TOOL)
         event = self.event(head)

@@ -126,9 +126,9 @@ and source code. Markdown, skill instructions and agent configuration may name
 tools. The [tool inventory](data/attribution-tools.json) supplies the names,
 attribution phrases and recognized addresses.
 
-The root `.agent/instructions/` directory, `.agent/agents.yaml` and
-`.agent/agents.resolved` hold tracked guidance. Other paths within `.agent/` and
-nested agent directories are local task state.
+Track `facet.yaml`, `facet.lock` and shared guidance under `.agents/instructions/`.
+Keep the local overlay `facet.local.yaml`, runtime files under `/.agents/.facet/`,
+and task state under `.agent/` private.
 
 Pull request diffs use the merge base. Pushes check their supplied range.
 The checker reads Git blobs, forces text diffs for text files and checks binary
@@ -163,7 +163,7 @@ organization default-branch rules to one SHA per run and calls the same policy.
 
 Re-record the caller's terminal demo against its freshly built CLI and compare
 only `recording.json`. Assets default to `.github/assets/terminal`; DESIGN and
-fonts are not required. The presentation toolchain pin lives in this workflow.
+fonts are not required. The workflow pins the shared Swift Library recording checker.
 
 The build job uploads the named artifact in the same run. Use a `.tar.gz` to
 preserve executable permissions across artifact upload/download. When `archive`
